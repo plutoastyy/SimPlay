@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>SimPlay</title>
+  <link rel="icon" href="brand/simplay.ico" sizes="any">
+  <link rel="apple-touch-icon" href="brand/simplay-180.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="vendor/map/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="vendor/map/maplibre-gl.js"></script>
+  <script defer src="vendor/map/pmtiles.js"></script>
+  <script defer src="vendor/map/proj4.js"></script>
+  <script defer src="icons.js"></script>
+  <script defer src="kawarp-local.js"></script>
+  <script defer src="fluid.js"></script>
+  <script defer src="screen-awake.js"></script>
+  <script defer src="telemetry-ui.js"></script>
+  <script defer src="map-ui.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="mobile-install.js"></script>
+</head>
+<body>
+  <div class="frame" id="frame" data-view="home">
+    <aside class="dock">
+      <div class="clock"><time id="clock">--:--</time><span id="connection" title="正在连接"></span></div>
+      <nav aria-label="主导航">
+        <button data-view="home" data-icon="LayoutGrid" aria-label="首页" title="首页"></button>
+        <button data-view="map" data-icon="Map" aria-label="地图" title="地图"></button>
+        <button data-view="music" data-icon="Disc3" aria-label="音乐" title="音乐"></button>
+        <button data-view="settings" data-icon="Settings" aria-label="设置" title="设置"></button>
+      </nav>
+      <img class="dock-mark" src="brand/simplay-mark.png" alt="SimPlay">
+    </aside>
+
+    <div class="status-slot">
+    <section class="status-column" aria-label="游戏状态">
+      <div class="status-card status-empty telemetry-empty" id="telemetryEmpty"><strong>游戏未连接</strong><span>欧卡 2 / 美卡</span></div>
+      <article class="status-card" id="vehicleCard" hidden>
+        <div class="telemetry-face vehicle-face">
+          <h2><span data-icon="Truck"></span>车辆状态</h2>
+          <p class="telemetry-note" id="truckGame"></p>
+          <div class="telemetry-dials">
+            <dl class="speed-dial">
+              <dt class="telemetry-label">车速</dt>
+              <dd class="speed-reading"><span class="speed-number" id="truckSpeed">—</span><span class="speed-unit">km/h</span></dd>
+            </dl>
+            <dl class="speed-badges">
+              <div>
+                <dt class="telemetry-label">限速</dt>
+                <dd class="speed-sign" id="speedLimit">—</dd>
+              </div>
+              <div>
+                <dt class="telemetry-label">定速巡航</dt>
+                <dd class="cruise-sign" id="cruiseSign" hidden>
+                  <span id="cruiseSpeed"></span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <dl class="telemetry-meters">
+            <div class="telemetry-meter" data-meter="fuel">
+              <dt><span class="telemetry-label">油量</span><span class="instrument-icon instrument-fuel" aria-hidden="true"></span></dt>
+              <dd><span class="telemetry-meter-value">—</span><progress max="100" value="0" aria-label="油量"></progress></dd>
+            </div>
+            <div class="telemetry-meter" data-meter="truck">
+              <dt><span class="telemetry-label">车损</span><span class="instrument-icon instrument-truck" aria-hidden="true"></span></dt>
+              <dd><span class="telemetry-meter-value">—</span><progress max="100" value="0" aria-label="车损（损伤最重的部件）"></progress></dd>
+            </div>
+          </dl>
+        </div>
+      </article>
+      <article class="status-card" id="jobCard" hidden>
+        <div class="telemetry-face job-face">
+          <h2><span data-icon="Package"></span>货物与行程</h2>
+          <p class="telemetry-cargo" id="cargoType">当前无运单</p>
+          <dl class="telemetry-eta"><dt>剩余</dt><dd id="routeTime">—</dd></dl>
+          <dl class="telemetry-meters">
+            <div class="telemetry-meter" data-meter="trailer">
+              <dt><span class="telemetry-label">挂车损伤</span><span class="instrument-icon instrument-trailer" aria-hidden="true"></span></dt>
+              <dd><span class="telemetry-meter-value">—</span><progress max="100" value="0" aria-label="挂车损伤（损伤最重的部件）"></progress></dd>
+            </div>
+            <div class="telemetry-meter" data-meter="rest">
+              <dt><span class="telemetry-label">距下次休息</span><span class="instrument-icon instrument-rest" aria-hidden="true"></span></dt>
+              <dd>
+                <span class="telemetry-meter-value">—</span>
+                <progress max="100" value="0" aria-label="距强制休息的进度"></progress>
+              </dd>
+            </div>
+            <div class="telemetry-meter" data-meter="cargo">
+              <dt><span class="telemetry-label">货损</span><span class="instrument-icon instrument-cargo" aria-hidden="true"></span></dt>
+              <dd><span class="telemetry-meter-value">—</span><progress max="100" value="0" aria-label="货损"></progress></dd>
+            </div>
+          </dl>
+        </div>
+      </article>
+    </section>
+    </div>
+
+    <main>
+      <section class="map-view" id="mapView">
+        <div class="telemetry-banner" id="telemetryBanner" role="status" aria-atomic="true" hidden>
+          <span class="telemetry-banner-icon" data-icon="Banknote"></span>
+          <strong id="telemetryEventTitle"></strong>
+          <span id="telemetryEventAmount"></span>
+        </div>
+        <div class="map-stage">
+          <div id="gameMap" aria-label="游戏道路地图"></div>
+          <div class="map-empty" id="mapEmpty" role="status">
+            <span data-icon="MapPinOff"></span>
+            <strong>正在加载游戏地图</strong>
+          </div>
+          <div class="map-tools" id="mapTools" hidden>
+            <button type="button" id="mapZoomIn" data-icon="Plus" title="放大" aria-label="放大"></button>
+            <button type="button" id="mapZoomOut" data-icon="Minus" title="缩小" aria-label="缩小"></button>
+            <button type="button" id="mapFollow" data-icon="LocateFixed" title="回到车辆并跟随" aria-label="回到车辆并跟随" aria-pressed="false" disabled></button>
+          </div>
+          <span id="mapPositionStatus" class="map-position-status" role="status" hidden></span>
+          <a class="map-attribution" id="mapAttribution" href="https://github.com/truckermudgeon/maps" target="_blank" rel="noopener noreferrer" hidden>© Trucker Mudgeon</a>
+        </div>
+        <div class="mini-player">
+          <button class="cover mini-cover" type="button" aria-label="打开全屏音乐" title="打开全屏音乐"><span data-icon="Music2"></span><img alt=""></button>
+          <div class="mini-meta">
+            <button class="mini-song" type="button" title="打开全屏音乐">
+              <strong class="song-title">暂无播放</strong>
+              <span class="song-artist"></span>
+            </button>
+            <input class="seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="播放进度" disabled>
+          </div>
+          <div class="transport mini-controls">
+            <button data-action="prev" data-icon="SkipBack" title="上一首" aria-label="上一首" disabled></button>
+            <button class="play" data-action="toggle_play" data-icon="Play" title="播放" aria-label="播放" disabled></button>
+            <button data-action="next" data-icon="SkipForward" title="下一首" aria-label="下一首" disabled></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="music-view" id="musicView" hidden>
+        <div class="fluid" aria-hidden="true"><canvas id="fluidCanvas"></canvas></div>
+        <header class="view-header"><h1>正在播放</h1><span id="musicSource">SimPlay</span></header>
+        <div class="music-stage">
+          <div class="music-stack">
+            <div class="cover full-cover"><span data-icon="Music2"></span><img alt=""></div>
+            <div class="music-details">
+            <div class="song-info">
+              <div><h2 class="song-title">暂无播放</h2><p class="song-artist"></p></div>
+              <button id="musicSettings" data-icon="Ellipsis" aria-label="音乐设置" title="音乐设置"></button>
+            </div>
+            <div class="timeline">
+              <input class="seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="播放进度" disabled>
+              <div><span id="elapsed">--:--</span><span id="remaining">--:--</span></div>
+            </div>
+            <div class="transport full-controls">
+              <button data-action="shuffle" data-icon="Shuffle" title="随机播放" aria-label="随机播放" aria-pressed="false" disabled></button>
+              <button data-action="prev" data-icon="SkipBack" title="上一首" aria-label="上一首" disabled></button>
+              <button class="play" data-action="toggle_play" data-icon="Play" title="播放" aria-label="播放" disabled></button>
+              <button data-action="next" data-icon="SkipForward" title="下一首" aria-label="下一首" disabled></button>
+              <button data-action="repeat" data-icon="Repeat" title="循环播放" aria-label="循环播放" aria-pressed="false" disabled></button>
+            </div>
+            <div class="volume-row">
+              <label for="appVolume">应用音量</label>
+              <input id="appVolume" class="seek volume-control" type="range" min="0" max="100" value="0" disabled>
+              <output id="volumeValue" for="appVolume">—</output>
+            </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-view" id="settingsView" hidden>
+        <header class="view-header"><h1>设置</h1><span>SimPlay <span id="version">0.3.5</span></span></header>
+        <div class="settings-content">
+          <div class="setting-row" id="fullscreenRow" hidden>
+            <div><h2>屏幕显示</h2><p id="fullscreenStatus" role="status" hidden></p></div>
+            <button id="fullscreenButton" class="button" type="button">进入全屏</button>
+          </div>
+          <div class="setting-row">
+            <h2><label for="mapGame">游戏地图</label></h2>
+            <select id="mapGame">
+              <option value="auto">自动识别</option>
+              <option value="ets2">欧卡 2</option>
+              <option value="ats">美卡</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><h2>封面流光</h2><p id="engineStatus"></p></div>
+            <div class="segment" role="group" aria-label="流光画质">
+              <button data-fluid="best">极致</button>
+              <button data-fluid="eco">省电</button>
+              <button data-fluid="static">静态</button>
+            </div>
+          </div>
+          <div class="setting-row" id="volumeRestoreRow" hidden>
+            <div><h2 id="volumeRestoreLabel">退出时恢复播放器音量</h2><p id="volumeRestoreStatus">恢复本次调节前的音量。关闭后，退出时会提示手动调回。</p></div>
+            <button id="volumeRestore" class="setting-switch" type="button" role="switch"
+              aria-checked="false" aria-labelledby="volumeRestoreLabel" aria-describedby="volumeRestoreStatus"></button>
+          </div>
+          <div class="setting-row" id="lanRow" hidden>
+            <div><h2>局域网副屏</h2><p id="lanAddress"></p>
+              <p><a id="mobileSetupLink" href="/setup">证书与手机安装</a></p>
+              <p id="mobileInstallStatus" role="status" hidden></p>
+            </div>
+            <button id="copyAddress" class="button icon-button" data-icon="Copy" title="复制地址" aria-label="复制地址"></button>
+            <button id="mobileInstall" class="button" type="button" hidden>安装 SimPlay</button>
+          </div>
+          <div class="setting-row">
+            <div><h2 id="awakeLabel">保持屏幕常亮</h2><p id="awakeStatus" role="status">正在申请常亮</p></div>
+            <button id="screenAwake" class="setting-switch" type="button" role="switch"
+              aria-checked="true" aria-labelledby="awakeLabel" aria-describedby="awakeStatus"></button>
+          </div>
+          <div class="setting-row">
+            <div><h2 id="pixelShiftLabel">OLED 像素位移</h2><p id="pixelShiftStatus" role="status">等待常亮</p></div>
+            <button id="pixelShift" class="setting-switch" type="button" role="switch"
+              aria-checked="true" aria-labelledby="pixelShiftLabel" aria-describedby="pixelShiftStatus"></button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

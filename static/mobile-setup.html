@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SimPlay 手机副屏设置</title>
+  <link rel="icon" href="/brand/simplay.ico">
+  <style>
+    body{max-width:38rem;margin:0 auto;padding:1.25rem;background:#141414;color:#eee;font:16px/1.6 system-ui,sans-serif}
+    h1{font-size:1.55rem;margin:.5rem 0}
+    h2{font-size:1.1rem;margin:0}
+    section{margin:1rem 0;padding:1rem;border:1px solid #3b3b3b;border-radius:.75rem;background:#1b1b1b}
+    ol{padding-inline-start:1.3rem}
+    a{color:#fff;overflow-wrap:anywhere}
+    .action{display:inline-block;padding:.45rem .8rem;border-radius:.4rem;background:#eee;color:#141414;font-weight:600;text-decoration:none}
+    #fingerprint{font: .85rem ui-monospace,monospace;overflow-wrap:anywhere}
+  </style>
+  <script defer src="/mobile-setup.js"></script>
+</head>
+<body>
+  <header>
+    <a href="/">返回 SimPlay</a>
+    <h1>证书与手机安装</h1>
+    <p>电脑和手机连到同一局域网。第一次使用时，先在手机上安装并信任这台电脑的 SimPlay 证书。</p>
+    <p>手机首次设置地址 <a id="setupAddress"></a></p>
+  </header>
+  <section>
+    <h2>iPhone / iPad</h2>
+    <p><a class="action" href="/api/certificate.mobileconfig">下载 iPhone 描述文件</a></p>
+    <ol>
+      <li>用 Safari 下载后，在「设置 → 已下载描述文件」安装 SimPlay Local CA。也可在「设置 → 通用 → VPN 与设备管理」找到它。</li>
+      <li>在「设置 → 通用 → 关于本机 → 证书信任设置」为 SimPlay Local CA 打开完全信任。</li>
+      <li>打开下方 HTTPS 地址，用 Safari 的「分享 → 添加到主屏幕」。</li>
+    </ol>
+  </section>
+  <section>
+    <h2>Android</h2>
+    <p><a class="action" href="/api/certificate">下载 Android 根证书</a></p>
+    <ol>
+      <li>在手机设置里搜索「安装证书」，选「CA 证书」，再选下载的 <code>SimPlay-Local-CA.cer</code>。</li>
+      <li>重新打开 Chrome，用下方 HTTPS 地址进入 SimPlay。确认地址栏的证书错误已消失。</li>
+      <li>点 Chrome 菜单中的「添加到主屏幕 → 安装」。如果已安装的 SimPlay 仍保留系统栏，可在 SimPlay 的「设置 → 屏幕显示」点「进入全屏」。</li>
+    </ol>
+  </section>
+  <section>
+    <h2>进入副屏</h2>
+    <p><a class="action" id="httpsAddress" hidden>通过 HTTPS 打开 SimPlay</a></p>
+    <p id="setupStatus" role="status">正在读取本机地址…</p>
+    <details id="fingerprintDetails" hidden>
+      <summary>证书 SHA-256 指纹</summary>
+      <p>安装前可与电脑端此页面显示的指纹核对。</p>
+      <p id="fingerprint"></p>
+    </details>
+  </section>
+</body>
+</html>

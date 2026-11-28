@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "SimPlay",
+  "short_name": "SimPlay",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {"src": "brand/simplay-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "brand/simplay-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
