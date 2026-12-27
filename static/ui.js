@@ -5,8 +5,13 @@
   const preview = location.protocol === 'file:' || new URLSearchParams(location.search).has('preview');
   const frame = $('#frame');
   const statusSlot = $('.status-slot');
+  const statusColumn = $('.status-column');
+  const dockNav = $('.dock nav');
+  const dockIndicator = $('.dock-indicator');
   const panels = { home: $('#mapView'), map: $('#mapView'), music: $('#musicView'),
     settings: $('#settingsView') };
+  const allPanels = [...new Set(Object.values(panels))];
+  const compactPortrait = matchMedia('(orientation: portrait) and (max-width: 720px)');
   const connection = $('#connection');
   const seekBars = $$('.seek:not(.volume-control)');
   const volume = $('#appVolume');
@@ -16,103 +21,335 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let media = { status: 'starting' };
   let receivedAt = 0, dragging = null, dragPointer = null, activeCover = '';
-  let socket = null, retry = null, toastTimer = null, shiftTimer = null, commandId = 0;
+  let socket = null, retry = null, toastTimer = null, splitTimer = null, commandId = 0;
   let connected = false, address = '', currentView = '';
+  let seekPending = null, seekTimer = null;
   let volumeDrag = null, volumePending = null, volumeQueued = null;
   let volumeInFlight = null, volumeTimer = null, lastVolumeSend = -Infinity;
-  let coverFlight = null;
+  let transitionToken = 0, activeAnimations = [], activeFlight = null;
   const pending = new Map();
   const renderTelemetry = window.createTelemetryDisplay(frame);
   const gameMap = window.createGameMap();
+  let setupUI = null;
 
   function icon(el, name) {
-    if (el.dataset.renderedIcon === name) return;
-    const paths = window.simplayIcons?.[name];
-    if (!paths) return;
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    for (const [attr, value] of Object.entries({
-      viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
-    })) svg.setAttribute(attr, value);
-    for (const [tag, attrs] of paths) {
-      const part = document.createElementNS(ns, tag);
-      for (const [attr, value] of Object.entries(attrs)) if (attr !== 'key') part.setAttribute(attr, value);
-      svg.append(part);
-    }
-    el.replaceChildren(svg);
-    el.dataset.renderedIcon = name;
+    window.renderSimplayIcon?.(el, name);
   }
 
   function notify(message) {
     const toast = $('#toast');
     toast.textContent = message;
-    toast.hidden = false;
+    toast.classList.add('is-visible');
+    toast.setAttribute('aria-hidden', 'false');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove('is-visible');
+      toast.setAttribute('aria-hidden', 'true');
+    }, 2500);
   }
 
   function clock() {
     $('#clock').textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   }
 
-  function view(name) {
-    if (name === currentView) return;
-    coverFlight?.cancel();
-    const samePanel = currentView && panels[currentView] === panels[name];
-    clearTimeout(shiftTimer);
-    frame.classList.toggle('is-shifting', Boolean(samePanel));
-    if (samePanel) shiftTimer = setTimeout(() => frame.classList.remove('is-shifting'), 380);
-    currentView = name;
-    frame.dataset.view = name;
-    statusSlot.inert = name !== 'home';
-    if (name !== 'home') statusSlot.setAttribute('aria-hidden', 'true');
-    else statusSlot.removeAttribute('aria-hidden');
-    for (const panel of new Set(Object.values(panels))) panel.hidden = panel !== panels[name];
-    for (const button of $('.dock nav').children) {
-      if (button.dataset.view === name) button.setAttribute('aria-current', 'page');
-      else button.removeAttribute('aria-current');
-    }
-    fluid.show(name === 'music');
-    gameMap.show(name === 'home' || name === 'map');
-  }
-
-  function openMusicFromBar() {
-    if (motion.matches || typeof frame.animate !== 'function') {
-      view('music');
+  function syncDockIndicator(instant = false) {
+    if (!dockIndicator) return;
+    const active = dockNav.querySelector('button[aria-current="page"]');
+    if (!active) {
+      dockNav.classList.remove('has-indicator');
       return;
     }
-    const cover = $('.mini-cover');
-    const from = cover.getBoundingClientRect();
+    const navRect = dockNav.getBoundingClientRect();
+    const btnRect = active.getBoundingClientRect();
+    if (!btnRect.width || !btnRect.height) return;
+    const x = btnRect.left - navRect.left;
+    const y = btnRect.top - navRect.top;
+    if (instant) dockIndicator.style.transition = 'none';
+    dockIndicator.style.width = btnRect.width + 'px';
+    dockIndicator.style.height = btnRect.height + 'px';
+    dockIndicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    if (instant) {
+      void dockIndicator.offsetWidth;
+      dockIndicator.style.removeProperty('transition');
+    }
+    dockNav.classList.add('has-indicator');
+  }
+
+  function setPanelState(panel, state) {
+    panel.dataset.state = state;
+    const active = state === 'active';
+    panel.inert = !active;
+    if (active) panel.removeAttribute('aria-hidden');
+    else panel.setAttribute('aria-hidden', 'true');
+  }
+
+  function measureStatusWidth() {
+    if (compactPortrait.matches) return 0;
+    return Math.round(statusSlot.getBoundingClientRect().width);
+  }
+
+  function syncStatusMetrics(animateMap = false) {
+    const w = measureStatusWidth();
+    frame.style.setProperty('--status-w', w + 'px');
+    const splitHome = frame.dataset.split === 'home';
+    gameMap.setHomeInset?.(splitHome ? w : 0, animateMap);
+  }
+
+  new ResizeObserver(() => {
+    if (!frame.classList.contains('is-split-sliding')) syncStatusMetrics(false);
+  }).observe(statusSlot);
+  compactPortrait.addEventListener('change', () => syncStatusMetrics(false));
+
+  function clearFlight() {
+    $('.mini-cover')?.classList.remove('is-flight-hidden');
+    $('.full-cover')?.classList.remove('is-flight-hidden');
+    if (activeFlight) {
+      activeFlight.anim?.cancel();
+      activeFlight.el?.remove();
+      activeFlight = null;
+    }
+  }
+
+  function cancelActiveTransition() {
+    transitionToken += 1;
+    clearTimeout(splitTimer);
+    splitTimer = null;
+    frame.classList.remove('is-split-sliding');
+    for (const anim of activeAnimations) {
+      try { anim.cancel(); } catch (_) {}
+    }
+    activeAnimations = [];
+    clearFlight();
+    fluid.setTransitioning?.(false);
+    gameMap.setTransitioning?.(false);
+    for (const panel of allPanels) {
+      if (panel.dataset.state === 'leaving') setPanelState(panel, 'inactive');
+    }
+  }
+
+  function runAnim(el, keyframes, options) {
+    if (!el) return null;
+    const anim = el.animate(keyframes, options);
+    activeAnimations.push(anim);
+    return anim;
+  }
+
+  function startCoverFlight(fromEl, toEl, fromRect, toRect, toMusic, spring) {
+    if (!fromEl || !toEl || !fromRect || !toRect) return null;
+    if (fromRect.width <= 1 || toRect.width <= 1) return null;
     const movingCover = document.createElement('div');
     movingCover.className = 'cover-flight';
     movingCover.setAttribute('aria-hidden', 'true');
-    for (const child of cover.childNodes) movingCover.append(child.cloneNode(true));
-    view('music');
-    const destination = $('.full-cover');
-    const to = destination.getBoundingClientRect();
-    if (!from.width || !to.width) return;
+    for (const child of fromEl.childNodes) {
+      const clone = child.cloneNode(true);
+      if (clone.tagName === 'IMG' && child.classList?.contains('loaded')) clone.classList.add('loaded');
+      movingCover.append(clone);
+    }
     Object.assign(movingCover.style, {
-      left: to.left + 'px', top: to.top + 'px', width: to.width + 'px', height: to.height + 'px',
+      left: toRect.left + 'px',
+      top: toRect.top + 'px',
+      width: toRect.width + 'px',
+      height: toRect.height + 'px',
     });
     document.body.append(movingCover);
-    const enter = destination.animate([{ opacity: 0 }, { opacity: 1 }], {
-      delay: 350, duration: 210, easing: 'cubic-bezier(.25, .1, .25, 1)', fill: 'backwards',
-    });
-    const flight = movingCover.animate([
-      { transform: 'translate(' + (from.left - to.left) + 'px, ' + (from.top - to.top) +
-        'px) scale(' + from.width / to.width + ')', opacity: 1 },
-      { opacity: 1, offset: .8 },
-      { transform: 'none', opacity: 0 },
-    ], { duration: 560, easing: 'cubic-bezier(.24, .68, .22, 1)' });
-    coverFlight = flight;
-    function settle() {
-      movingCover.remove();
-      enter.cancel();
-      if (coverFlight === flight) coverFlight = null;
+    fromEl.classList.add('is-flight-hidden');
+    toEl.classList.add('is-flight-hidden');
+
+    const dx = fromRect.left - toRect.left;
+    const dy = fromRect.top - toRect.top;
+    const sx = fromRect.width / toRect.width;
+    const sy = fromRect.height / toRect.height;
+    const startShadow = toMusic ? '0 4px 12px rgba(0,0,0,0.28)' : '0 14px 44px rgba(6,9,8,0.42)';
+    const endShadow = toMusic ? '0 14px 44px rgba(6,9,8,0.42)' : '0 4px 12px rgba(0,0,0,0.28)';
+
+    const anim = runAnim(movingCover, [
+      { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, boxShadow: startShadow, opacity: 1 },
+      { transform: 'translate3d(0, 0, 0) scale(1, 1)', boxShadow: endShadow, opacity: 1 },
+    ], { duration: 380, easing: spring, fill: 'forwards' });
+    activeFlight = { el: movingCover, anim };
+    return anim.finished;
+  }
+
+  function view(name) {
+    if (name === currentView) return;
+    const prevView = currentView;
+    const firstPaint = !prevView;
+    cancelActiveTransition();
+    const token = ++transitionToken;
+
+    const prevPanel = prevView ? panels[prevView] : null;
+    const nextPanel = panels[name];
+    const samePanel = Boolean(prevPanel && prevPanel === nextPanel);
+    const animate = !firstPaint && !motion.matches && typeof frame.animate === 'function';
+    const toMusic = animate && (prevView === 'home' || prevView === 'map') && name === 'music';
+    const fromMusic = animate && prevView === 'music' && (name === 'home' || name === 'map');
+    const spring = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const outEase = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+
+    // Capture source cover rect BEFORE mutating split/view (no layout-flashing measureFinalRect needed!).
+    const flightFrom = (toMusic || fromMusic)
+      ? (toMusic ? $('.mini-cover') : $('.full-cover'))?.getBoundingClientRect()
+      : null;
+
+    currentView = name;
+    frame.dataset.view = name;
+    window.dispatchEvent(new CustomEvent('simplay:view-change', { detail: name }));
+    statusSlot.inert = name !== 'home';
+    if (name !== 'home') statusSlot.setAttribute('aria-hidden', 'true');
+    else statusSlot.removeAttribute('aria-hidden');
+
+    for (const button of $$('.dock nav button')) {
+      if (button.dataset.view === name) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     }
-    flight.finished.then(settle, settle);
-    enter.finished.catch(() => {});
+    syncDockIndicator(firstPaint);
+
+    // 1) Initial paint or reduced motion: snap cleanly
+    if (!animate) {
+      frame.dataset.split = name === 'home' ? 'home' : 'full';
+      syncStatusMetrics(false);
+      for (const panel of allPanels) setPanelState(panel, panel === nextPanel ? 'active' : 'inactive');
+      fluid.show(name === 'music');
+      gameMap.show(name === 'home' || name === 'map');
+      return;
+    }
+
+    // 2) Home <-> Map: silky 60fps GPU slide of status column, clip-path, chrome & WebGL camera padding (0 map.resize!)
+    if (samePanel) {
+      const targetSplit = name === 'home' ? 'home' : 'full';
+      for (const panel of allPanels) setPanelState(panel, panel === nextPanel ? 'active' : 'inactive');
+      fluid.show(false);
+      gameMap.show(true);
+      frame.style.setProperty('--status-w', measureStatusWidth() + 'px');
+      frame.classList.add('is-split-sliding');
+      void frame.offsetWidth;
+      frame.dataset.split = targetSplit;
+      syncStatusMetrics(true);
+      splitTimer = setTimeout(() => {
+        if (token !== transitionToken) return;
+        splitTimer = null;
+        frame.classList.remove('is-split-sliding');
+      }, 400);
+      return;
+    }
+
+    // 3) Cross-panel transitions (Home/Map <-> Music/Settings, Music <-> Settings)
+    const enteringMapFamily = name === 'home' || name === 'map';
+    const finished = [];
+
+    if (enteringMapFamily) {
+      // Outgoing overlay (Music or Settings, z-index 4) stays solid on top while we silently prepare Home/Map beneath it!
+      frame.dataset.split = name === 'home' ? 'home' : 'full';
+      syncStatusMetrics(false);
+      for (const panel of allPanels) {
+        if (panel === nextPanel) setPanelState(panel, 'active');
+        else if (panel === prevPanel) setPanelState(panel, 'leaving');
+        else setPanelState(panel, 'inactive');
+      }
+      gameMap.show(true);
+
+      if (fromMusic) {
+        const flightTo = $('.mini-cover')?.getBoundingClientRect();
+        const flightDone = startCoverFlight($('.full-cover'), $('.mini-cover'), flightFrom, flightTo, false, spring);
+        if (flightDone) finished.push(flightDone);
+        finished.push(
+          runAnim(prevPanel, [
+            { opacity: 1 },
+            { opacity: 0 },
+          ], { duration: 280, easing: outEase, fill: 'forwards' }).finished,
+          runAnim($('.music-view .music-details'), [
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+            { opacity: 0, transform: 'translate3d(0, 12px, 0)' },
+          ], { duration: 220, easing: outEase, fill: 'forwards' }).finished,
+        );
+      } else {
+        // Settings -> Home / Map: smoothly lower & fade out Settings revealing Map underneath
+        finished.push(
+          runAnim(prevPanel, [
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+            { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
+          ], { duration: 250, easing: outEase, fill: 'forwards' }).finished,
+        );
+      }
+      if (name === 'home') {
+        finished.push(
+          runAnim(statusColumn, [
+            { opacity: 0.25, transform: 'translate3d(-16px, 0, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 340, easing: spring, fill: 'both' }).finished,
+        );
+      }
+    } else {
+      // Entering Music or Settings (z-index 5 on top of outgoing panel — keep outgoing split rock-solid underneath!)
+      for (const panel of allPanels) {
+        if (panel === nextPanel) setPanelState(panel, 'active');
+        else if (panel === prevPanel) setPanelState(panel, 'leaving');
+        else setPanelState(panel, 'inactive');
+      }
+      if (name === 'music') fluid.show(true);
+
+      if (toMusic) {
+        const flightTo = $('.full-cover')?.getBoundingClientRect();
+        const flightDone = startCoverFlight($('.mini-cover'), $('.full-cover'), flightFrom, flightTo, true, spring);
+        if (flightDone) finished.push(flightDone);
+        finished.push(
+          runAnim(nextPanel, [
+            { opacity: 0 },
+            { opacity: 1 },
+          ], { duration: 310, easing: outEase, fill: 'both' }).finished,
+          runAnim($('.music-view .view-header'), [
+            { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 360, delay: 40, easing: spring, fill: 'both' }).finished,
+          runAnim($('.music-view .music-details'), [
+            { opacity: 0, transform: 'translate3d(0, 18px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 380, delay: 50, easing: spring, fill: 'both' }).finished,
+        );
+      } else if (name === 'music') {
+        // Settings -> Music
+        finished.push(
+          runAnim(nextPanel, [
+            { opacity: 0 },
+            { opacity: 1 },
+          ], { duration: 300, easing: outEase, fill: 'both' }).finished,
+          runAnim($('.music-view .view-header'), [
+            { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 340, delay: 30, easing: spring, fill: 'both' }).finished,
+          runAnim($('.music-view .music-details'), [
+            { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 360, delay: 40, easing: spring, fill: 'both' }).finished,
+        );
+      } else {
+        // Home / Map / Music -> Settings: smooth upward spring reveal on top (no scale on WebGL!)
+        finished.push(
+          runAnim(nextPanel, [
+            { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ], { duration: 320, easing: spring, fill: 'both' }).finished,
+        );
+      }
+    }
+
+    Promise.allSettled(finished).then(() => {
+      if (token !== transitionToken) return;
+      if (prevPanel && prevPanel !== nextPanel) setPanelState(prevPanel, 'inactive');
+      clearFlight();
+      if (name !== 'music') fluid.show(false);
+      if (!enteringMapFamily) {
+        gameMap.show(false);
+        frame.dataset.split = 'full';
+        syncStatusMetrics(false);
+      }
+      for (const anim of activeAnimations) {
+        try { anim.cancel(); } catch (_) {}
+      }
+      activeAnimations = [];
+      fluid.setTransitioning?.(false);
+      gameMap.setTransitioning?.(false);
+    });
   }
 
   function persisted(key, values, fallback) {
@@ -167,7 +404,18 @@
     return min + ':' + String(whole % 60).padStart(2, '0');
   }
 
+  function clearSeekPending() {
+    clearTimeout(seekTimer);
+    seekTimer = null;
+    seekPending = null;
+  }
+
   function estimatedPosition() {
+    if (seekPending && seekPending.track === media.track_key) {
+      const elapsed = (connected || preview) && media.playing ? (performance.now() - seekPending.at) / 1000 : 0;
+      const position = seekPending.value + elapsed * (media.rate ?? 1);
+      return media.duration > 0 ? Math.min(media.duration, position) : position;
+    }
     if (!Number.isFinite(media.position)) return null;
     const stamp = (connected || preview) && media.playing ? (performance.now() - receivedAt) / 1000 : 0;
     const position = media.position + stamp * (media.rate ?? 1);
@@ -188,8 +436,10 @@
 
   function renderVolume() {
     const available = (connected || preview) && Number.isFinite(media.volume);
+    const browserSource = ['Chrome', 'Edge', 'Firefox'].includes(media.source);
     volume.disabled = !available;
-    volume.title = available ? media.source + ' 音量' : '未找到当前播放器的音频会话';
+    volume.title = available ? media.source + ' 音量'
+      : browserSource ? '暂不支持单独调节浏览器音量' : '未找到当前播放器的音频会话';
     const desired = volumeQueued || volumePending;
     const current = desired?.track === media.track_key ? desired?.value ?? media.volume : media.volume;
     volume.value = available ? Math.round(current * 100) : 0;
@@ -272,6 +522,10 @@
     if (next.track_key !== media.track_key || !next.controls?.seek) {
       dragging = null;
       dragPointer = null;
+      clearSeekPending();
+    } else if (seekPending && Number.isFinite(next.position) &&
+        Math.abs(next.position - seekPending.value) <= 1.5) {
+      clearSeekPending();
     }
     if (volumePending && (next.track_key !== volumePending.track ||
         Math.abs(next.volume - volumePending.value) < .005)) volumePending = null;
@@ -309,6 +563,9 @@
         volumePending = null;
         renderVolume();
       }
+      if (seekPending?.id === id) {
+        clearSeekPending();
+      }
       notify('播放器响应超时');
       renderProgress();
     }, 4500);
@@ -320,6 +577,7 @@
   function setupSocket() {
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     let mediaRevision = -1;
+    let routeRevision = -1;
     socket = new WebSocket(scheme + '//' + location.host + '/ws');
     socket.onopen = () => { setConnection(true); render(); };
     socket.onmessage = ({ data }) => {
@@ -327,8 +585,12 @@
       try { payload = JSON.parse(data); } catch (_) { return; }
       if (payload.type === 'state') {
         renderTelemetry(payload.telemetry);
+        if ('route' in payload && payload.route_revision !== routeRevision) {
+          routeRevision = payload.route_revision;
+          gameMap.setRoute?.(payload.route);
+        }
         gameMap.update(payload.telemetry);
-        if (payload.media_revision !== mediaRevision) {
+        if (payload.media && payload.media_revision !== mediaRevision) {
           mediaRevision = payload.media_revision;
           updateMedia(payload.media);
         }
@@ -354,6 +616,21 @@
           }
           renderVolume();
         }
+        if (seekPending?.id === payload.id) {
+          if (!payload.ok) {
+            clearSeekPending();
+            renderProgress();
+          } else {
+            const request = seekPending;
+            clearTimeout(seekTimer);
+            seekTimer = setTimeout(() => {
+              if (seekPending === request) {
+                clearSeekPending();
+                renderProgress();
+              }
+            }, 1500);
+          }
+        }
         if (!payload.ok) notify('播放器未执行此操作');
       }
     };
@@ -362,9 +639,11 @@
       pending.clear();
       clearTimeout(volumeTimer);
       volumeTimer = volumeInFlight = volumeQueued = volumePending = null;
+      clearSeekPending();
       setConnection(false);
       updateMedia({ status: 'offline' });
       renderTelemetry({ status: 'offline' });
+      gameMap.setRoute?.(null);
       gameMap.update();
       retry = setTimeout(connect, 1400);
     };
@@ -382,10 +661,13 @@
       $('#lanAddress').textContent = address;
       $('#mobileSetupLink').href = location.protocol === 'https:' ? info.setup_url || '/setup' : '/setup';
       setupSocket();
+      setupUI?.check();
+      loadSimStatus();
     } catch (_) {
       setConnection(false);
       updateMedia({ status: 'offline' });
       renderTelemetry({ status: 'offline' });
+      gameMap.setRoute?.(null);
       gameMap.update();
       retry = setTimeout(connect, 1800);
     }
@@ -412,10 +694,50 @@
   }
 
   for (const el of $$('[data-icon]')) icon(el, el.dataset.icon);
-  for (const button of $('.dock nav').children) button.addEventListener('click', () => view(button.dataset.view));
+  setupUI = window.createSetupUI?.({ onMapsUpdated: () => gameMap.reload(), notify }) || null;
+  let dockPressed = null, dockPressAt = 0, dockPressTimer = null;
+  function clearDockPress() {
+    clearTimeout(dockPressTimer);
+    dockPressTimer = null;
+    if (dockPressed) {
+      dockPressed.classList.remove('is-pressed');
+      dockPressed = null;
+    }
+    dockNav.classList.remove('is-pressing-active');
+  }
+  function releaseDockPress() {
+    if (!dockPressed) return;
+    const remain = Math.max(0, 95 - (performance.now() - dockPressAt));
+    clearTimeout(dockPressTimer);
+    if (!remain) clearDockPress();
+    else dockPressTimer = setTimeout(clearDockPress, remain);
+  }
+  for (const button of $$('.dock nav button')) {
+    button.addEventListener('pointerdown', (event) => {
+      if (button.disabled || !event.isPrimary || event.button > 0) return;
+      clearDockPress();
+      dockPressed = button;
+      dockPressAt = performance.now();
+      button.classList.add('is-pressed');
+      if (button.getAttribute('aria-current') === 'page') {
+        dockNav.classList.add('is-pressing-active');
+      }
+    });
+    button.addEventListener('click', () => view(button.dataset.view));
+  }
+  document.addEventListener('pointerup', releaseDockPress);
+  document.addEventListener('pointercancel', releaseDockPress);
+  window.addEventListener('blur', clearDockPress);
+  if (typeof ResizeObserver === 'function') {
+    const dockObserver = new ResizeObserver(() => syncDockIndicator(true));
+    dockObserver.observe(dockNav);
+    for (const button of $$('.dock nav button')) dockObserver.observe(button);
+  }
+  window.addEventListener('resize', () => syncDockIndicator(true));
   $('#musicSettings').addEventListener('click', () => view('settings'));
+  window.addEventListener('simplay:open-map', () => view('map'));
   $('#copyAddress').addEventListener('click', copyAddress);
-  for (const entry of $$('.mini-cover, .mini-song')) entry.addEventListener('click', openMusicFromBar);
+  for (const entry of $$('.mini-cover, .mini-song')) entry.addEventListener('click', () => view('music'));
   function dragVolume(event) {
     if (volumeDrag?.pointer !== event.pointerId || volumeDrag.track !== media.track_key) return;
     const { left, width } = volume.getBoundingClientRect();
@@ -456,7 +778,15 @@
     bar.addEventListener('input', () => {
       if (dragPointer !== null) renderProgress();
     });
-    bar.addEventListener('change', () => send('seek', Number(bar.value)));
+    bar.addEventListener('change', () => {
+      const target = Number(bar.value);
+      const id = send('seek', target);
+      if (id) {
+        clearSeekPending();
+        seekPending = { id, value: target, track: media.track_key, at: performance.now() };
+        renderProgress();
+      }
+    });
   }
   function stopDrag(event) {
     if (event.pointerId !== dragPointer) return;
@@ -468,6 +798,7 @@
   window.addEventListener('blur', () => { dragging = null; dragPointer = null; });
   document.addEventListener('keydown', (event) => {
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+        !$('#setupModal')?.hidden ||
         event.target.closest('button, input, textarea, select, a, [contenteditable]')) return;
     const action = ({ Space: 'toggle_play', ArrowLeft: 'prev', ArrowRight: 'next' })[event.code];
     if (action && media.controls?.[action]) {
@@ -481,6 +812,74 @@
   for (const button of fluidButtons) {
     button.addEventListener('click', () => applyFluidSetting(button.dataset.fluid));
   }
+  const simModeRow = $('#simModeRow');
+  const simModeToggle = $('#simModeToggle');
+  const simScenario = $('#simScenario');
+  const simModeStatus = $('#simModeStatus');
+  let simBusy = false;
+
+  function renderSimControls(data) {
+    if (!simModeRow || !simModeToggle || !simScenario) return;
+    if (!data?.desktop) {
+      simModeRow.hidden = true;
+      return;
+    }
+    simModeRow.hidden = false;
+    const enabled = Boolean(data.enabled);
+    simModeToggle.setAttribute('aria-checked', String(enabled));
+    if (data.scenario) simScenario.value = data.scenario;
+    if (simModeStatus) {
+      simModeStatus.textContent = enabled
+        ? '模拟驾驶运行中 · 切回首页、地图或音乐界面即可实时预览效果'
+        : '沿真实柏林道路模拟行车、GPS 路线、红绿灯倒计时与音乐悬浮导航';
+    }
+  }
+
+  async function loadSimStatus() {
+    try {
+      const res = await fetch('/api/sim/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      renderSimControls(await res.json());
+    } catch (_) {}
+  }
+
+  async function updateSimMode(patch, message) {
+    if (simBusy) return;
+    simBusy = true;
+    simModeToggle.disabled = simScenario.disabled = true;
+    try {
+      const res = await fetch('/api/sim/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      renderSimControls(data);
+      if (message) notify(message);
+    } catch (_) {
+      notify('切换模拟驾驶模式失败');
+    } finally {
+      simBusy = false;
+      simModeToggle.disabled = simScenario.disabled = false;
+    }
+  }
+
+  simModeToggle?.addEventListener('click', () => {
+    const next = simModeToggle.getAttribute('aria-checked') !== 'true';
+    updateSimMode(
+      { enabled: next, scenario: simScenario?.value || 'full_drive' },
+      next ? '已开启模拟驾驶测试' : '已关闭模拟驾驶，恢复真实游戏数据',
+    );
+  });
+  simScenario?.addEventListener('change', () => {
+    const enabled = simModeToggle?.getAttribute('aria-checked') === 'true';
+    updateSimMode(
+      { scenario: simScenario.value },
+      enabled ? '已切换模拟场景' : '',
+    );
+  });
+
   const restoreVolume = $('#volumeRestore');
   restoreVolume.addEventListener('click', async () => {
     const enabled = restoreVolume.getAttribute('aria-checked') !== 'true';
@@ -499,7 +898,8 @@
   clock();
   setInterval(clock, 1000);
   setInterval(() => {
-    if (!document.hidden && (currentView === 'music' || currentView === 'home' || currentView === 'map')) renderProgress();
+    if (!document.hidden && media.status === 'media' && media.playing && !dragging
+        && (currentView === 'music' || currentView === 'home' || currentView === 'map')) renderProgress();
   }, 125);
   if (preview) {
     view(location.hash === '#home' ? 'home' : 'music');

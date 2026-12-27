@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import psutil
 import uvicorn
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -19,7 +20,18 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 )))
+LINK_LOCAL_NETWORK = ipaddress.IPv4Network("169.254.0.0/16")
+VIRTUAL_INTERFACE_HINTS = (
+    "vethernet", "wsl", "hyper-v", "vmware", "virtualbox", "vbox",
+    "loopback", "bluetooth", "clash", "mihomo", "sing-box", "wintun",
+    "tailscale", "zerotier", "radmin", "hamachi", "nordlynx", "wireguard",
+    "teredo", "isatap", "npcap", "tun", "tap",
+)
 HTTPS_PORT = 8769
+
+
+def local_app_data():
+    return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
 
 
 def is_lan_address(host):
@@ -30,37 +42,77 @@ def is_lan_address(host):
     return any(address in network for network in LAN_NETWORKS)
 
 
-def lan_addresses():
-    addresses = []
+def _is_virtual_interface(name):
+    lowered = (name or "").casefold()
+    return any(hint in lowered for hint in VIRTUAL_INTERFACE_HINTS)
+
+
+def _outbound_lan_address():
     try:
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-             "Get-NetIPConfiguration | Where-Object { $_.NetAdapter.HardwareInterface -and "
-             "$_.IPv4DefaultGateway } | ForEach-Object { $_.IPv4Address.IPAddress }"],
-            capture_output=True, text=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        addresses.extend(result.stdout.splitlines())
-    except (OSError, subprocess.SubprocessError):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 80))
+            ip = probe.getsockname()[0]
+            if is_lan_address(ip) and ipaddress.IPv4Address(ip) not in LINK_LOCAL_NETWORK:
+                return ip
+    except OSError:
         pass
-    if not any(is_lan_address(address.strip()) for address in addresses):
+    return ""
+
+
+def lan_addresses():
+    primary = []
+    secondary = []
+    fallback = []
+
+    outbound = _outbound_lan_address()
+    if outbound:
+        primary.append(outbound)
+
+    try:
+        stats = psutil.net_if_stats()
+        for name, entries in psutil.net_if_addrs().items():
+            if name in stats and not stats[name].isup:
+                continue
+            virtual = _is_virtual_interface(name)
+            for entry in entries:
+                if entry.family != socket.AF_INET:
+                    continue
+                ip = (entry.address or "").strip()
+                if not is_lan_address(ip):
+                    continue
+                if ipaddress.IPv4Address(ip) in LINK_LOCAL_NETWORK:
+                    fallback.append(ip)
+                elif virtual:
+                    secondary.append(ip)
+                else:
+                    primary.append(ip)
+    except OSError:
+        pass
+
+    if not primary:
         try:
             routes = subprocess.run(
                 ["route.exe", "print", "-4"], capture_output=True, text=True,
                 errors="replace", timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
             )
-            for line in routes.stdout.splitlines():
+            for line in (routes.stdout or "").splitlines():
                 columns = line.split()
                 if len(columns) == 5 and columns[:2] == ["0.0.0.0", "0.0.0.0"]:
                     if is_lan_address(columns[2]) and is_lan_address(columns[3]):
-                        addresses.append(columns[3])
+                        primary.append(columns[3])
         except (OSError, subprocess.SubprocessError):
             pass
+
     try:
-        addresses.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            ip = ip.strip()
+            if is_lan_address(ip):
+                fallback.append(ip)
     except OSError:
         pass
-    physical_first = list(dict.fromkeys(a.strip() for a in addresses if is_lan_address(a.strip())))
-    return physical_first
+
+    ordered = [*primary, *secondary, *fallback]
+    return list(dict.fromkeys(ip for ip in ordered if is_lan_address(ip)))
 
 
 def pem_bundle(key, certificate):
@@ -109,38 +161,66 @@ def create_certificate(authority, addresses):
 
 
 def configure_certificates(addresses):
-    directory = Path(os.environ["LOCALAPPDATA"]) / "SimPlay" / "https"
+    directory = local_app_data() / "SimPlay" / "https"
     directory.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
     root_file = directory / "root.pem"
+    root = None
     if root_file.exists():
-        bundle = root_file.read_bytes()
-        root = serialization.load_pem_private_key(bundle, password=None), x509.load_pem_x509_certificate(bundle)
-    else:
+        try:
+            bundle = root_file.read_bytes()
+            loaded = serialization.load_pem_private_key(bundle, password=None), x509.load_pem_x509_certificate(bundle)
+            if loaded[1].not_valid_after_utc >= now + timedelta(days=30):
+                root = loaded
+        except Exception:
+            logging.warning("Existing SimPlay root certificate is unreadable; regenerating", exc_info=True)
+    if root is None:
         root = create_certificate(None, [])
         save_pem(root_file, pem_bundle(*root))
     addresses_key = hashes.Hash(hashes.SHA256())
     addresses_key.update(",".join(sorted(addresses)).encode())
     leaf = directory / f"site-{addresses_key.finalize().hex()[:12]}.pem"
-    threshold = datetime.now(timezone.utc) + timedelta(days=7)
-    if not leaf.exists() or x509.load_pem_x509_certificate(leaf.read_bytes()).not_valid_after_utc < threshold:
+    threshold = now + timedelta(days=7)
+    leaf_valid = False
+    if leaf.exists():
+        try:
+            leaf_valid = x509.load_pem_x509_certificate(leaf.read_bytes()).not_valid_after_utc >= threshold
+        except Exception:
+            logging.warning("Existing SimPlay site certificate is unreadable; regenerating", exc_info=True)
+    if not leaf_valid:
         save_pem(leaf, pem_bundle(*create_certificate(root, addresses)))
     return leaf, root[1].public_bytes(serialization.Encoding.DER)
 
 
 def listen(stack, host, preferred_port, used_ports=()):
     if preferred_port == 0:
-        ports = (0,)
+        ports = (0, 0, 0, 0)
     else:
-        ports = (preferred_port, *(port for port in range(preferred_port + 1, preferred_port + 33)
-                                  if port not in used_ports))
+        candidates = list(range(preferred_port, min(65536, preferred_port + 33)))
+        # Windows Hyper-V / WSL2 reserves 100-port TCP blocks (WinError 10013);
+        # jump to higher bands and ultimately port 0 if the primary range is blocked.
+        for offset in (1000, 10000, 20000, 30000):
+            base = preferred_port + offset
+            if base <= 65500:
+                candidates.extend(range(base, base + 16))
+        seen = set()
+        ports = []
+        for port in candidates:
+            if port not in seen and port not in used_ports:
+                seen.add(port)
+                ports.append(port)
+        ports.extend((0, 0, 0, 0))
     errors = []
     for port in ports:
-        if port in used_ports:
+        if port != 0 and port in used_ports:
             continue
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
             listener.bind((host, port))
+            if listener.getsockname()[1] in used_ports:
+                listener.close()
+                continue
             listener.listen(socket.SOMAXCONN)
         except OSError as exc:
             listener.close()
@@ -148,7 +228,7 @@ def listen(stack, host, preferred_port, used_ports=()):
             continue
         stack.callback(listener.close)
         return listener
-    message = f"SimPlay 无法打开端口 {preferred_port} 到 {ports[-1]}，请关闭占用端口的程序后重试。"
+    message = f"SimPlay 无法打开本地端口（首选 {preferred_port}），请检查防火墙或安全软件后重试。"
     raise RuntimeError(message) from (errors[-1] if errors else None)
 
 

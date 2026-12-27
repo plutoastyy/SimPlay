@@ -2,6 +2,7 @@
 import ctypes
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import socket
 import ssl
@@ -13,10 +14,15 @@ from pathlib import Path
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
 
+def _local_app_data():
+    return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+
+
 FROZEN = getattr(sys, "frozen", False)
-LOG_DIR = Path(os.environ["LOCALAPPDATA"]) / "SimPlay" / "logs" if FROZEN else Path(__file__).resolve().parent
+LOG_DIR = _local_app_data() / "SimPlay" / "logs" if FROZEN else Path(__file__).resolve().parent
 LOG = LOG_DIR / "simplay.log"
-VOLUME_PREFERENCE = Path(os.environ["LOCALAPPDATA"]) / "SimPlay" / "restore-volume"
+VOLUME_PREFERENCE = _local_app_data() / "SimPlay" / "restore-volume"
+VERSION_FALLBACK = "0.3.6.1"
 ES_CONTINUOUS = 0x80000000
 ES_DISPLAY_REQUIRED = 0x00000002
 
@@ -58,7 +64,19 @@ def show_window(webview, port, version, volume_changes):
             f"SimPlay {version}", f"http://127.0.0.1:{port}/?desktop", width=1280, height=760,
             min_size=(760, 520), background_color="#101112",
         )
-        window.expose(set_display_awake, get_volume_restore, set_volume_restore)
+
+        def pick_game_folder():
+            try:
+                folder_dialog = getattr(webview, "FileDialog", None)
+                dialog_type = folder_dialog.FOLDER if folder_dialog else webview.FOLDER_DIALOG
+                selected = window.create_file_dialog(dialog_type)
+                if selected and len(selected) > 0:
+                    return str(selected[0])
+            except Exception:
+                logging.warning("Folder selection dialog failed", exc_info=True)
+            return ""
+
+        window.expose(set_display_awake, get_volume_restore, set_volume_restore, pick_game_folder)
 
         def confirm_close():
             confirmed = False
@@ -88,15 +106,18 @@ def show_window(webview, port, version, volume_changes):
         try:
             webview.start(gui="edgechromium", private_mode=False,
                           icon=str(Path(__file__).resolve().parent / "static" / "brand" / "simplay.ico"),
-                          storage_path=str(Path(os.environ["LOCALAPPDATA"]) / "SimPlay" / "webview"))
+                          storage_path=str(_local_app_data() / "SimPlay" / "webview"))
         finally:
             clear_display_request()
 
 
-def run():
+def run(demo=False):
     import webview
     from local_service import HTTPS_PORT, LocalService
-    from server import PORT, VERSION, app, smtc
+    from server import PORT, VERSION, app, sim, smtc
+
+    if demo:
+        sim.configure(enabled=True, scenario="full_drive")
 
     with LocalService(app, PORT, HTTPS_PORT) as service:
         worker = threading.Thread(target=service.run, daemon=True)
@@ -140,6 +161,10 @@ def service_self_test():
                     info = json.load(reply)
                 if info.get("version") != VERSION:
                     raise RuntimeError("SimPlay 本机 HTTP 服务返回了错误版本。")
+                with opener.open(f"http://127.0.0.1:{service.http_port}/api/setup/status", timeout=3) as reply:
+                    setup_info = json.load(reply)
+                if not setup_info.get("desktop") or "1.61" not in setup_info.get("supported_signal_versions", []):
+                    raise RuntimeError("SimPlay 内置开源插件资源不完整。")
                 with opener.open(f"https://127.0.0.1:{service.https_port}/", timeout=3) as reply:
                     if b"id=\"mapGame\"" not in reply.read():
                         raise RuntimeError("SimPlay 本机 HTTPS 页面内容不完整。")
@@ -157,17 +182,24 @@ def service_self_test():
     return 0
 
 
+def _configure_logging():
+    handlers = []
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handlers.append(RotatingFileHandler(LOG, maxBytes=1_000_000, backupCount=2, encoding="utf-8"))
+    except OSError:
+        pass
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers or None)
+
+
 def main():
     try:
-        if sys.stdout is None or sys.stderr is None:
-            LOG_DIR.mkdir(parents=True, exist_ok=True)
-            output = LOG.open("a", encoding="utf-8", buffering=1)
-            sys.stdout = sys.stdout or output
-            sys.stderr = sys.stderr or output
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        _configure_logging()
         if sys.argv[1:] == ["--service-self-test"]:
             return service_self_test()
-        run()
+        run(demo="--demo" in sys.argv[1:])
     except Exception as exc:
         logging.exception("SimPlay startup failed")
         if sys.argv[1:] == ["--service-self-test"]:
@@ -176,7 +208,7 @@ def main():
             message = "运行依赖缺失，请重新运行「1_首次运行点我安装依赖.bat」。"
         else:
             message = f"{exc}\n\n详细记录：{LOG}"
-        ctypes.windll.user32.MessageBoxW(None, message, "SimPlay 0.3.5", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message, f"SimPlay {VERSION_FALLBACK}", 0x10)
         return 1
     return 0
 

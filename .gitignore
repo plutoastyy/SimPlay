@@ -1,0 +1,12 @@
+# Python / venv
+.venv/
+__pycache__/
+*.py[cod]
+
+# Build outputs & packaged GitHub Release upload assets (upload release/* on GitHub Releases page)
+build/
+dist/
+release/
+
+# Logs
+simplay.log*

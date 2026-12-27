@@ -19,14 +19,16 @@
   <script defer src="screen-awake.js"></script>
   <script defer src="telemetry-ui.js"></script>
   <script defer src="map-ui.js"></script>
+  <script defer src="setup-ui.js"></script>
   <script defer src="ui.js"></script>
   <script defer src="mobile-install.js"></script>
 </head>
 <body>
-  <div class="frame" id="frame" data-view="home">
+  <div class="frame" id="frame" data-view="home" data-split="home">
     <aside class="dock">
       <div class="clock"><time id="clock">--:--</time><span id="connection" title="正在连接"></span></div>
       <nav aria-label="主导航">
+        <span class="dock-indicator" aria-hidden="true"></span>
         <button data-view="home" data-icon="LayoutGrid" aria-label="首页" title="首页"></button>
         <button data-view="map" data-icon="Map" aria-label="地图" title="地图"></button>
         <button data-view="music" data-icon="Disc3" aria-label="音乐" title="音乐"></button>
@@ -100,8 +102,8 @@
     </div>
 
     <main>
-      <section class="map-view" id="mapView">
-        <div class="telemetry-banner" id="telemetryBanner" role="status" aria-atomic="true" hidden>
+      <section class="map-view" id="mapView" data-state="active">
+        <div class="telemetry-banner" id="telemetryBanner" role="status" aria-atomic="true" aria-hidden="true">
           <span class="telemetry-banner-icon" data-icon="Banknote"></span>
           <strong id="telemetryEventTitle"></strong>
           <span id="telemetryEventAmount"></span>
@@ -112,10 +114,39 @@
             <span data-icon="MapPinOff"></span>
             <strong>正在加载游戏地图</strong>
           </div>
+          <button type="button" class="setup-pill" id="setupAlertBtn" hidden aria-haspopup="dialog" aria-controls="setupModal">
+            <span class="setup-pill-dot" aria-hidden="true"></span>
+            <span class="setup-pill-icon" data-icon="Download" aria-hidden="true"></span>
+            <span class="setup-pill-text" id="setupAlertText">正在检查运行环境…</span>
+          </button>
+          <div class="signal-card" id="signalCard" role="status" aria-live="polite" aria-hidden="true">
+            <div class="signal-lamps" id="signalLamps" aria-hidden="true">
+              <span class="signal-lamp" data-lamp="red"></span>
+              <span class="signal-lamp" data-lamp="amber"></span>
+              <span class="signal-lamp" data-lamp="green"></span>
+            </div>
+            <div class="signal-gate-icon" id="signalGateIcon" hidden aria-hidden="true">
+              <span class="signal-gate-post"></span>
+              <span class="signal-gate-arm"></span>
+            </div>
+            <div class="signal-readout">
+              <div class="signal-countdown"><strong id="signalSeconds">—</strong><small id="signalUnit">s</small></div>
+              <div class="signal-meta">
+                <strong id="signalLabel">红绿灯</strong>
+                <span id="signalDistance"></span>
+              </div>
+            </div>
+          </div>
           <div class="map-tools" id="mapTools" hidden>
             <button type="button" id="mapZoomIn" data-icon="Plus" title="放大" aria-label="放大"></button>
             <button type="button" id="mapZoomOut" data-icon="Minus" title="缩小" aria-label="缩小"></button>
+            <button type="button" id="mapCameraMode" data-icon="Navigation2" title="导航视角（车头朝上）" aria-label="切换地图视角" aria-pressed="true"></button>
             <button type="button" id="mapFollow" data-icon="LocateFixed" title="回到车辆并跟随" aria-label="回到车辆并跟随" aria-pressed="false" disabled></button>
+          </div>
+          <div class="map-hud" id="mapHud" hidden aria-label="驾驶速览">
+            <span class="map-hud-speed"><strong id="mapHudSpeed">—</strong><small>km/h</small></span>
+            <span class="map-hud-limit" id="mapHudLimit" hidden>—</span>
+            <span class="map-hud-nav" id="mapHudNav" hidden></span>
           </div>
           <span id="mapPositionStatus" class="map-position-status" role="status" hidden></span>
           <a class="map-attribution" id="mapAttribution" href="https://github.com/truckermudgeon/maps" target="_blank" rel="noopener noreferrer" hidden>© Trucker Mudgeon</a>
@@ -137,9 +168,17 @@
         </div>
       </section>
 
-      <section class="music-view" id="musicView" hidden>
+      <section class="music-view" id="musicView" data-state="inactive" aria-hidden="true" inert>
         <div class="fluid" aria-hidden="true"><canvas id="fluidCanvas"></canvas></div>
-        <header class="view-header"><h1>正在播放</h1><span id="musicSource">SimPlay</span></header>
+        <header class="view-header">
+          <h1>正在播放</h1>
+          <div class="music-header-right">
+            <button type="button" class="mini-nav-restore" id="miniNavRestore" hidden title="显示悬浮导航小窗" aria-label="显示悬浮导航小窗">
+              <span data-icon="Navigation2" aria-hidden="true"></span><span>导航</span>
+            </button>
+            <span id="musicSource">SimPlay</span>
+          </div>
+        </header>
         <div class="music-stage">
           <div class="music-stack">
             <div class="cover full-cover"><span data-icon="Music2"></span><img alt=""></div>
@@ -169,12 +208,35 @@
         </div>
       </section>
 
-      <section class="settings-view" id="settingsView" hidden>
-        <header class="view-header"><h1>设置</h1><span>SimPlay <span id="version">0.3.5</span></span></header>
+      <section class="settings-view" id="settingsView" data-state="inactive" aria-hidden="true" inert>
+        <header class="view-header"><h1>设置</h1><span>SimPlay <span id="version">0.3.6.1</span></span></header>
         <div class="settings-content">
           <div class="setting-row" id="fullscreenRow" hidden>
             <div><h2>屏幕显示</h2><p id="fullscreenStatus" role="status" hidden></p></div>
             <button id="fullscreenButton" class="button" type="button">进入全屏</button>
+          </div>
+          <div class="setting-row" id="setupSettingsRow" hidden>
+            <div>
+              <h2>运行环境与开源插件安装</h2>
+              <p id="setupSettingsSummary" role="status">每次启动自动检查游戏插件与离线地图</p>
+            </div>
+            <button id="openSetupModal" class="button" type="button">检查与安装</button>
+          </div>
+          <div class="setting-row" id="simModeRow" hidden>
+            <div>
+              <h2 id="simModeLabel">模拟驾驶测试（无需打开游戏）</h2>
+              <p id="simModeStatus" role="status">沿真实柏林道路模拟行车、GPS 路线、红绿灯倒计时与音乐悬浮导航</p>
+            </div>
+            <div class="setting-controls-inline">
+              <select id="simScenario" aria-label="模拟驾驶场景">
+                <option value="full_drive">综合路线试驾</option>
+                <option value="signal_stop">路口红绿灯倒计时</option>
+                <option value="highway_cruise">高速巡航（无红绿灯）</option>
+                <option value="free_roam">无导航自由驾驶</option>
+              </select>
+              <button id="simModeToggle" class="setting-switch" type="button" role="switch"
+                aria-checked="false" aria-labelledby="simModeLabel" aria-describedby="simModeStatus"></button>
+            </div>
           </div>
           <div class="setting-row">
             <h2><label for="mapGame">游戏地图</label></h2>
@@ -183,6 +245,23 @@
               <option value="ets2">欧卡 2</option>
               <option value="ats">美卡</option>
             </select>
+          </div>
+          <div class="setting-row">
+            <h2><label for="mapTheme">地图配色</label></h2>
+            <select id="mapTheme">
+              <option value="simplay">SimPlay 暗夜</option>
+              <option value="midnight">午夜导航</option>
+              <option value="daylight">日间浅色</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <h2 id="signalHudLabel">红绿灯与道闸倒计时</h2>
+              <p id="signalHudStatus" role="status">等待扩展插件（可在上方「运行环境与开源插件安装」一键安装 ets2la_plugin.dll，支持 1.59–1.62）</p>
+              <p><a id="signalPluginLink" href="https://github.com/ETS2LA/ETS2LA/tree/main/Assets/SDKs" target="_blank" rel="noopener noreferrer">查看开源插件源码 (ETS2LA · MIT)</a></p>
+            </div>
+            <button id="signalHudToggle" class="setting-switch" type="button" role="switch"
+              aria-checked="true" aria-labelledby="signalHudLabel" aria-describedby="signalHudStatus"></button>
           </div>
           <div class="setting-row">
             <div><h2>封面流光</h2><p id="engineStatus"></p></div>
@@ -217,8 +296,78 @@
           </div>
         </div>
       </section>
+      <div class="mini-nav-card" id="miniNavCard" role="region" aria-label="悬浮导航与红绿灯" aria-hidden="true">
+        <button type="button" class="mini-nav-close" id="miniNavClose" data-icon="X" aria-label="隐藏导航浮窗" title="隐藏导航浮窗"></button>
+        <div class="mini-nav-body" id="miniNavBody" role="button" tabindex="0" title="点击切换到地图导航">
+          <div class="mini-nav-turn">
+            <span class="mini-nav-arrow" id="miniNavArrow" aria-hidden="true"></span>
+            <div class="mini-nav-dist-wrap">
+              <div class="mini-nav-dist"><strong id="miniNavDist">—</strong><small id="miniNavUnit">米</small></div>
+              <span class="mini-nav-sub" id="miniNavSub"></span>
+            </div>
+          </div>
+          <div class="mini-nav-right" id="miniNavRight">
+            <div class="mini-nav-ring" id="miniNavRing" data-mode="limit">
+              <div class="mini-nav-lamps" id="miniNavLamps" hidden>
+                <span class="mini-nav-lamp" data-lamp="red"></span>
+                <span class="mini-nav-lamp" data-lamp="amber"></span>
+                <span class="mini-nav-lamp" data-lamp="green"></span>
+              </div>
+              <strong class="mini-nav-ring-val" id="miniNavRingVal">—</strong>
+            </div>
+            <span class="mini-nav-ring-sub" id="miniNavRingSub"></span>
+          </div>
+        </div>
+        <div class="mini-nav-progress" aria-hidden="true">
+          <div class="mini-nav-progress-fill" id="miniNavProgressFill"></div>
+          <span class="mini-nav-progress-dot" id="miniNavProgressDot"></span>
+        </div>
+      </div>
     </main>
   </div>
-  <div id="toast" role="status" hidden></div>
+  <div class="setup-backdrop" id="setupModal" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle" hidden>
+    <div class="setup-dialog">
+      <header class="setup-header">
+        <div>
+          <h2 id="setupModalTitle">运行环境检查与一键安装</h2>
+          <p id="setupModalSubtitle">自动检测欧卡 2 / 美卡目录、内置 MIT 开源插件与离线矢量地图</p>
+        </div>
+        <button type="button" class="setup-close" id="setupClose" data-icon="X" aria-label="关闭" title="关闭"></button>
+      </header>
+      <div class="setup-body">
+        <div class="setup-notice" id="setupNotice" role="status" hidden></div>
+        <div class="setup-progress" id="setupProgress" hidden>
+          <div class="setup-progress-head">
+            <span id="setupProgressLabel">正在准备…</span>
+            <strong id="setupProgressPct">0%</strong>
+          </div>
+          <div class="setup-progress-track"><div class="setup-progress-fill" id="setupProgressFill"></div></div>
+        </div>
+        <section class="setup-section">
+          <div class="setup-section-head">
+            <h3>游戏与开源插件</h3>
+            <span id="setupVersionHint">内置 MIT 开源插件</span>
+          </div>
+          <div class="setup-cards" id="setupGamesList"></div>
+        </section>
+        <section class="setup-section">
+          <div class="setup-section-head">
+            <h3>离线矢量地图</h3>
+            <span>TruckSim Maps</span>
+          </div>
+          <div class="setup-cards" id="setupMapsList"></div>
+        </section>
+      </div>
+      <footer class="setup-footer">
+        <button type="button" class="button setup-secondary" id="setupRecheck">
+          <span data-icon="RefreshCw" aria-hidden="true"></span><span>重新检查</span>
+        </button>
+        <button type="button" class="button setup-primary" id="setupInstallAll">
+          <span data-icon="Download" aria-hidden="true"></span><span id="setupInstallAllText">一键安装全部缺失项</span>
+        </button>
+      </footer>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-hidden="true"></div>
 </body>
 </html>

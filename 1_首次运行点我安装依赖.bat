@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title SimPlay 0.3.5
+title SimPlay 0.3.6.1
 
 if exist ".venv\Scripts\python.exe" (
     .venv\Scripts\python.exe -c "import sys; sys.exit(not (sys.version_info[:2] in ((3,12),(3,13)) and sys.maxsize > 2**32))" >nul 2>&1

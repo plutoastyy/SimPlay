@@ -538,6 +538,13 @@ window.simplayIcons = {
     ["circle", {"cx": "12", "cy": "12", "r": "7"}],
     ["circle", {"cx": "12", "cy": "12", "r": "3"}]
   ],
+  "Navigation2": [
+    ["polygon", {"points": "12 2 19 21 12 17 5 21 12 2"}]
+  ],
+  "Compass": [
+    ["path", {"d": "m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"}],
+    ["circle", {"cx": "12", "cy": "12", "r": "10"}]
+  ],
   "Banknote": [
     ["rect", {"width": "20", "height": "12", "x": "2", "y": "6", "rx": "2"}],
     ["circle", {"cx": "12", "cy": "12", "r": "2"}],
@@ -550,5 +557,60 @@ window.simplayIcons = {
         "d": "M20 6 9 17l-5-5"
       }
     ]
+  ],
+  "Download": [
+    ["path", {"d": "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"}],
+    ["polyline", {"points": "7 10 12 15 17 10"}],
+    ["line", {"x1": "12", "x2": "12", "y1": "15", "y2": "3"}]
+  ],
+  "RefreshCw": [
+    ["path", {"d": "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"}],
+    ["path", {"d": "M21 3v5h-5"}],
+    ["path", {"d": "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"}],
+    ["path", {"d": "M8 16H3v5"}]
+  ],
+  "FolderOpen": [
+    ["path", {"d": "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"}]
+  ],
+  "X": [
+    ["path", {"d": "M18 6 6 18"}],
+    ["path", {"d": "m6 6 12 12"}]
+  ],
+  "PackageCheck": [
+    ["path", {"d": "m16 16 2 2 4-4"}],
+    ["path", {"d": "M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"}],
+    ["path", {"d": "m7.5 4.27 9 5.15"}],
+    ["polyline", {"points": "3.29 7 12 12 20.71 7"}],
+    ["line", {"x1": "12", "x2": "12", "y1": "22", "y2": "12"}]
+  ],
+  "AlertCircle": [
+    ["circle", {"cx": "12", "cy": "12", "r": "10"}],
+    ["line", {"x1": "12", "x2": "12", "y1": "8", "y2": "12"}],
+    ["line", {"x1": "12", "x2": "12.01", "y1": "16", "y2": "16"}]
+  ],
+  "Trash2": [
+    ["path", {"d": "M3 6h18"}],
+    ["path", {"d": "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"}],
+    ["path", {"d": "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"}],
+    ["line", {"x1": "10", "x2": "10", "y1": "11", "y2": "17"}],
+    ["line", {"x1": "14", "x2": "14", "y1": "11", "y2": "17"}]
   ]
+};
+window.renderSimplayIcon = (el, name) => {
+  if (!el || el.dataset.renderedIcon === name) return;
+  const paths = window.simplayIcons?.[name];
+  if (!paths) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [attr, value] of Object.entries({
+    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+  })) svg.setAttribute(attr, value);
+  for (const [tag, attrs] of paths) {
+    const part = document.createElementNS(ns, tag);
+    for (const [attr, value] of Object.entries(attrs)) if (attr !== 'key') part.setAttribute(attr, value);
+    svg.append(part);
+  }
+  el.replaceChildren(svg);
+  el.dataset.renderedIcon = name;
 };

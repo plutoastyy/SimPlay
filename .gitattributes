@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Windows scripts require CRLF line endings to avoid cmd.exe UTF-8 label corruption
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.vbs text eol=crlf

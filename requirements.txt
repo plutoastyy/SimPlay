@@ -8,4 +8,5 @@ winrt-Windows.Media.Control>=2.0.0
 winrt-Windows.Storage.Streams>=2.0.0
 pywebview>=5.3.0
 pycaw>=20260927
+psutil>=6.0.0
 cryptography>=45

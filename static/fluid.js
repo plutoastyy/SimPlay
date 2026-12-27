@@ -90,13 +90,29 @@
     let engine = null, currentImage = null, currentSrc = '', visible = false;
     let neutral = null, hasMedia = false;
     let mode = 'best', preferCanvas = false, request = 0;
+    let resizingPaused = false, resizeRaf = null;
+    let lastW = 0, lastH = 0;
 
     function reset() {
       engine?.dispose();
       engine = null;
+      lastW = 0;
+      lastH = 0;
       const replacement = canvas.cloneNode(false);
       canvas.replaceWith(replacement);
       canvas = replacement;
+    }
+
+    function resizeIfNeeded() {
+      if (!engine) return;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      if (w !== lastW || h !== lastH) {
+        lastW = w;
+        lastH = h;
+        engine.resize();
+      }
     }
 
     function sync() {
@@ -129,12 +145,16 @@
         engine.setImage(currentImage);
       }
       canvas.hidden = false;
-      engine.resize();
+      resizeIfNeeded();
       if (mode !== 'static') engine.start();
     }
 
     const observer = new ResizeObserver(() => {
-      if (visible && !document.hidden && currentImage) engine?.resize();
+      if (resizingPaused || !visible || document.hidden || !currentImage || resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        if (!resizingPaused && visible && !document.hidden && currentImage) resizeIfNeeded();
+      });
     });
     observer.observe(host);
     document.addEventListener('visibilitychange', sync);
@@ -156,6 +176,12 @@
 
     return {
       show(nextVisible) { visible = nextVisible; sync(); },
+      setTransitioning(active) {
+        resizingPaused = Boolean(active);
+        if (!resizingPaused && visible && !document.hidden && currentImage) {
+          resizeIfNeeded();
+        }
+      },
       mode(nextMode) {
         if (mode === nextMode) return;
         mode = nextMode;

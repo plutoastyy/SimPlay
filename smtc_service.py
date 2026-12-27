@@ -34,6 +34,11 @@ CONTROLS = {
 SOURCES = {
     "applemusic": "Apple Music", "apple.music": "Apple Music",
     "spotify": "Spotify", "cloudmusic": "网易云音乐", "qqmusic": "QQ 音乐",
+    "kugou": "酷狗音乐", "kuwo": "酷我音乐", "kwmusic": "酷我音乐",
+    "qishui": "汽水音乐", "sodamusic": "汽水音乐",
+    "lxmusic": "洛雪音乐", "lx-music": "洛雪音乐",
+    "yesplaymusic": "YesPlayMusic", "musicbee": "MusicBee",
+    "aimp": "AIMP", "itunes": "iTunes", "foobar2000": "foobar2000", "vlc": "VLC",
     "chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox",
 }
 REPEAT_MODES = {0: "off", 1: "track", 2: "list"}
@@ -77,12 +82,15 @@ def track_id(session, props):
 
 
 class SMTCController:
-    def __init__(self):
+    def __init__(self, on_cover_ready=None):
         self.manager = None
         self.covers = OrderedDict()
         self.cover_task = None
         self.cover_key = ""
         self.track = ""
+        self.thumbnail_attempted = False
+        self.itunes_attempted = False
+        self.on_cover_ready = on_cover_ready
         self.anchor = None
         self.volume_changes = VolumeChanges()
 
@@ -99,9 +107,20 @@ class SMTCController:
 
     def prepare_cover(self, key, props=None):
         if key == self.track:
+            # Players often populate props.thumbnail slightly after title/artist change.
+            if (
+                not self.cover_key
+                and props is not None
+                and props.thumbnail is not None
+                and not self.thumbnail_attempted
+                and (self.cover_task is None or self.cover_task.done())
+            ):
+                self.cover_task = asyncio.create_task(self.load_cover(key, props))
             return
         self.track = key
         self.cover_key = ""
+        self.thumbnail_attempted = False
+        self.itunes_attempted = False
         if self.cover_task is not None:
             self.cover_task.cancel()
         self.cover_task = asyncio.create_task(self.load_cover(key, props)) if props else None
@@ -110,6 +129,7 @@ class SMTCController:
         data = b""
         try:
             if props.thumbnail is not None:
+                self.thumbnail_attempted = True
                 stream = await asyncio.wait_for(props.thumbnail.open_read_async(), 2)
                 with stream:
                     size = int(stream.size)
@@ -121,7 +141,8 @@ class SMTCController:
         except Exception:
             log.debug("Unable to read the Windows thumbnail", exc_info=True)
         mime = image_type(data)
-        if not mime and props.title and props.artist:
+        if not mime and props.title and props.artist and not self.itunes_attempted:
+            self.itunes_attempted = True
             data = await self.fetch_artwork(props)
             mime = image_type(data)
         if not mime or key != self.track:
@@ -132,6 +153,8 @@ class SMTCController:
         if len(self.covers) > 6:
             self.covers.popitem(last=False)
         self.cover_key = cover
+        if self.on_cover_ready is not None:
+            self.on_cover_ready(key, cover)
 
     async def fetch_artwork(self, props):
         def normalized(value):

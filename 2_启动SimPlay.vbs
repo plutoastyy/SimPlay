@@ -6,7 +6,7 @@ folder = files.GetParentFolderName(WScript.ScriptFullName)
 pythonw = files.BuildPath(folder, ".venv\Scripts\pythonw.exe")
 appScript = files.BuildPath(folder, "app.py")
 If Not files.FileExists(pythonw) Then
-    MsgBox "Run the installer (1_*.bat) before opening SimPlay.", vbExclamation, "SimPlay 0.3.5"
+    MsgBox "Run the installer (1_*.bat) before opening SimPlay.", vbExclamation, "SimPlay 0.3.6.1"
     WScript.Quit 1
 End If
 shell.CurrentDirectory = folder

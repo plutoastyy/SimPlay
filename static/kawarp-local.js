@@ -174,6 +174,26 @@
       this.blurSize = 256;
       this.kawaseProg = createProgram(gl, VERT_SRC, KAWASE_FRAG);
       this.warpProg = createProgram(gl, VERT_SRC, WARP_FRAG);
+      this.kawaseLoc = {
+        pos: gl.getAttribLocation(this.kawaseProg, 'a_pos'),
+        texelSize: gl.getUniformLocation(this.kawaseProg, 'u_texelSize'),
+        tex: gl.getUniformLocation(this.kawaseProg, 'u_tex'),
+        offset: gl.getUniformLocation(this.kawaseProg, 'u_offset'),
+      };
+      this.warpLoc = {
+        pos: gl.getAttribLocation(this.warpProg, 'a_pos'),
+        currTex: gl.getUniformLocation(this.warpProg, 'u_currTex'),
+        prevTex: gl.getUniformLocation(this.warpProg, 'u_prevTex'),
+        mix: gl.getUniformLocation(this.warpProg, 'u_mix'),
+        time: gl.getUniformLocation(this.warpProg, 'u_time'),
+        warpIntensity: gl.getUniformLocation(this.warpProg, 'u_warpIntensity'),
+        saturation: gl.getUniformLocation(this.warpProg, 'u_saturation'),
+        tintColor: gl.getUniformLocation(this.warpProg, 'u_tintColor'),
+        tintIntensity: gl.getUniformLocation(this.warpProg, 'u_tintIntensity'),
+        dithering: gl.getUniformLocation(this.warpProg, 'u_dithering'),
+        scale: gl.getUniformLocation(this.warpProg, 'u_scale'),
+        resolution: gl.getUniformLocation(this.warpProg, 'u_resolution'),
+      };
 
       this.quadBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
@@ -201,9 +221,8 @@
       this.resize();
     }
 
-    _bindQuad(prog) {
+    _bindQuad(loc) {
       const gl = this.gl;
-      const loc = gl.getAttribLocation(prog, 'a_pos');
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
@@ -213,12 +232,13 @@
       const gl = this.gl;
       const passes = Math.max(0, Math.min(20, Math.round(this.opts.blurPasses)));
       const size = this.blurSize;
+      const loc = this.kawaseLoc;
 
       gl.useProgram(this.kawaseProg);
-      this._bindQuad(this.kawaseProg);
+      this._bindQuad(loc.pos);
       gl.viewport(0, 0, size, size);
-      gl.uniform2f(gl.getUniformLocation(this.kawaseProg, 'u_texelSize'), 1.0 / size, 1.0 / size);
-      gl.uniform1i(gl.getUniformLocation(this.kawaseProg, 'u_tex'), 0);
+      gl.uniform2f(loc.texelSize, 1.0 / size, 1.0 / size);
+      gl.uniform1i(loc.tex, 0);
 
       let readTex = this.rawTex;
       const totalSteps = Math.max(1, passes);
@@ -229,7 +249,7 @@
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, writeTex, 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, readTex);
-        gl.uniform1f(gl.getUniformLocation(this.kawaseProg, 'u_offset'), passes === 0 ? 0.0 : (i * 1.15 + 0.5));
+        gl.uniform1f(loc.offset, passes === 0 ? 0.0 : (i * 1.15 + 0.5));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         readTex = writeTex;
       }
@@ -270,28 +290,29 @@
         this.mixValue = Math.min(1.0, (now - this.transitionStart) / dur);
       }
 
+      const loc = this.warpLoc;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.useProgram(this.warpProg);
-      this._bindQuad(this.warpProg);
+      this._bindQuad(loc.pos);
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.currBlurredTex);
-      gl.uniform1i(gl.getUniformLocation(this.warpProg, 'u_currTex'), 0);
+      gl.uniform1i(loc.currTex, 0);
 
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.prevBlurredTex);
-      gl.uniform1i(gl.getUniformLocation(this.warpProg, 'u_prevTex'), 1);
+      gl.uniform1i(loc.prevTex, 1);
 
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_mix'), this.mixValue);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_time'), this.time);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_warpIntensity'), this.opts.warpIntensity);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_saturation'), this.opts.saturation);
-      gl.uniform3fv(gl.getUniformLocation(this.warpProg, 'u_tintColor'), this.opts.tintColor);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_tintIntensity'), this.opts.tintIntensity);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_dithering'), this.opts.dithering);
-      gl.uniform1f(gl.getUniformLocation(this.warpProg, 'u_scale'), this.opts.scale);
-      gl.uniform2f(gl.getUniformLocation(this.warpProg, 'u_resolution'), this.canvas.width, this.canvas.height);
+      gl.uniform1f(loc.mix, this.mixValue);
+      gl.uniform1f(loc.time, this.time);
+      gl.uniform1f(loc.warpIntensity, this.opts.warpIntensity);
+      gl.uniform1f(loc.saturation, this.opts.saturation);
+      gl.uniform3fv(loc.tintColor, this.opts.tintColor);
+      gl.uniform1f(loc.tintIntensity, this.opts.tintIntensity);
+      gl.uniform1f(loc.dithering, this.opts.dithering);
+      gl.uniform1f(loc.scale, this.opts.scale);
+      gl.uniform2f(loc.resolution, this.canvas.width, this.canvas.height);
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
