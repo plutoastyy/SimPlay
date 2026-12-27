@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SimPlay — 欧卡 2 / 美卡 遥测仪表、3D 导航与车载音乐副屏</title>
+  <meta name="description" content="SimPlay 是一款面向 Windows、欧洲卡车模拟 2（ETS2）与美国卡车模拟（ATS）的开源副屏工具，集成实时驾驶仪表、3D 离线导航、红绿灯倒计时与 Windows 音乐遥控。" />
+  <meta property="og:title" content="SimPlay — 欧卡 2 / 美卡 遥测与媒体控制副屏" />
+  <meta property="og:description" content="把驾驶仪表、3D 实时导航、红绿灯倒计时与音乐控件放在同一块副屏上。" />
+  <meta property="og:image" content="https://plutoastyy.github.io/SimPlay/media/dashboard.png" />
+  <link rel="icon" href="./brand/simplay.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="./brand/simplay-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a href="#top" class="brand-link" aria-label="SimPlay 首页">
+        <img src="./brand/simplay-mark.png" alt="SimPlay" class="brand-mark" width="84" height="32" />
+      </a>
+
+      <nav class="header-nav" aria-label="主导航">
+        <a href="#features">核心功能</a>
+        <a href="#navigation">3D 导航</a>
+        <a href="#mobile">手机副屏</a>
+        <a href="#quickstart">快速开始</a>
+        <a href="#changelog">更新日志</a>
+      </nav>
+
+      <div class="header-actions">
+        <a
+          href="https://github.com/plutoastyy/SimPlay"
+          target="_blank"
+          rel="noreferrer"
+          class="btn-icon"
+          id="nav-github-link"
+          aria-label="在 GitHub 查看源码"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48l-.01-1.7c-2.78.6-3.37-1.19-3.37-1.19-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5.01 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85l-.01 2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z" />
+          </svg>
+        </a>
+        <a
+          href="https://github.com/plutoastyy/SimPlay/releases/latest"
+          target="_blank"
+          rel="noreferrer"
+          class="btn btn-primary btn-sm"
+          id="nav-download-btn"
+        >
+          下载 v0.3.6.1
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-copy reveal">
+        <p class="hero-kicker">Windows 10 / 11 · ETS2 &amp; ATS · 0BSD 开源</p>
+        <h1 class="hero-title">把驾驶仪表、3D 导航与音乐控件，放进同一块副屏</h1>
+        <p class="hero-lead">
+          专为欧卡 2 与美卡打造的本地副屏驾驶舱：实时遥测、电光蓝 GPS 路线、红绿灯倒计时与 Windows 音乐遥控，桌面与手机横竖屏一处掌控。
+        </p>
+        <div class="hero-cta">
+          <a
+            href="https://github.com/plutoastyy/SimPlay/releases/download/v0.3.6.1/SimPlay-v0.3.6.1-Windows-x64.exe"
+            class="btn btn-primary"
+            id="hero-download-btn"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" />
+            </svg>
+            下载 Windows 版
+          </a>
+          <a
+            href="https://github.com/plutoastyy/SimPlay"
+            target="_blank"
+            rel="noreferrer"
+            class="btn btn-secondary"
+            id="hero-github-btn"
+          >
+            浏览 GitHub 仓库
+          </a>
+          <a href="#quickstart" class="btn-text" id="hero-quickstart-link">
+            快速上手指南
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+        <p class="hero-meta">
+          <span>SimPlay-v0.3.6.1-Windows-x64.exe</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span>24.1 MB</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span>无需打开游戏即可体验 <code>--demo</code> 柏林试驾</span>
+        </p>
+      </div>
+
+      <!-- Interactive Stage -->
+      <div class="container stage-section reveal">
+        <div class="stage-frame" id="stage-frame">
+          <div class="stage-topbar" aria-hidden="true">
+            <div class="window-dots">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="stage-url" id="stage-url">SimPlay · 驾驶总览</span>
+            <button type="button" class="stage-zoom-hint" id="stage-expand-btn" aria-label="放大查看当前截图">
+              点击查看大图
+            </button>
+          </div>
+          <div class="stage-viewport">
+            <img
+              id="stage-image"
+              src="./media/dashboard.png"
+              alt="SimPlay 驾驶总览界面"
+              class="stage-image is-active"
+              width="1440"
+              height="900"
+              data-lightbox-src="./media/dashboard.png"
+              data-lightbox-caption="驾驶总览：左侧车速、限速、油量与货运状态，右侧 3D 离线导航、红绿灯倒计时与迷你播放器。"
+            />
+          </div>
+        </div>
+
+        <div class="stage-controls">
+          <div class="segmented" role="tablist" aria-label="界面视图切换" id="stage-tabs">
+            <span class="segmented-indicator" id="stage-indicator" aria-hidden="true"></span>
+            <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-view="dashboard" id="tab-dashboard">驾驶总览</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-view="navigation" id="tab-navigation">3D 导航</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-view="music" id="tab-music">音乐悬浮窗</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-view="setup" id="tab-setup">一键安装器</button>
+          </div>
+          <p class="stage-caption" id="stage-caption">
+            左侧显示车速、限速、油量与货运信息，右侧集成 3D 离线导航地图、蓝色 GPS 规划路线、红绿灯倒计时与底部迷你播放器。
+          </p>
+        </div>
+      </div>
+
+      <!-- Telemetry strip -->
+      <div class="container metrics-strip reveal" aria-label="关键参数">
+        <div class="metric-item">
+          <span class="metric-value">20 Hz</span>
+          <span class="metric-label">内置 4 套真实柏林道路试驾场景</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-value">70.8 万</span>
+          <span class="metric-label">欧卡 2 有序二进制地图节点（zero-RAM mmap）</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-value">v1.59–1.62</span>
+          <span class="metric-label">内置红绿灯与 GPS 路线插件版本支持</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-value">~171 MB</span>
+          <span class="metric-label">ETS2 / ATS / 世界完整离线矢量底图</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Capabilities Overview -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="section-kicker">核心功能</p>
+          <h2 class="section-title">为真实驾驶节奏打磨的每一个细节</h2>
+          <p class="section-sub">不只是一张静态数据表格，而是一块响应跟手、视线友好、断网也能流畅运行的副屏座舱。</p>
+        </div>
+
+        <div class="feature-rows reveal">
+          <article class="feature-row">
+            <div class="feature-index">01</div>
+            <div class="feature-body">
+              <h3>驾驶仪表与货运提醒</h3>
+              <p>实时显示车速、限速圆标、定速巡航、油量、车损、挂车损伤、货损、货物名称、剩余里程/时间与休息倒计时；遇到收费站扣费与运单结算时自动弹出金额提醒。</p>
+            </div>
+          </article>
+
+          <article class="feature-row">
+            <div class="feature-index">02</div>
+            <div class="feature-body">
+              <h3>游戏内实时 GPS 规划路线</h3>
+              <p>直接读取 <code>Local\ETS2LARoute</code> 共享内存与纯 Python SCS 地图节点解析器，自动校正方向、仅向前渲染电光蓝导航路径与目的地红针，无导航任务时自动清空。</p>
+            </div>
+          </article>
+
+          <article class="feature-row">
+            <div class="feature-index">03</div>
+            <div class="feature-body">
+              <h3>路线走廊级红绿灯与道闸倒计时</h3>
+              <p>横向 <code>≤ 11 m</code>、前方 <code>≤ 135 m</code> 与高程差 <code>|Δy| ≤ 7.5 m</code> 三重过滤，精准屏蔽侧路与高架桥干扰灯，实时呈现红/红黄/绿/黄灯及铁路/收费站道闸倒计时。</p>
+            </div>
+          </article>
+
+          <article class="feature-row">
+            <div class="feature-index">04</div>
+            <div class="feature-body">
+              <h3>60fps 零闪烁切页与丝滑跟车交互</h3>
+              <p>采用恒定全宽 WebGL 画布与 GPU 裁剪缓动，切换视图实现 0 次多余 <code>map.resize()</code>；行驶中拖拽或滚轮缩放立即让出控制权，绝不被每帧回弹打断。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Showcase 1: 3D Map + Theme preview -->
+    <section class="section section-alt" id="navigation">
+      <div class="container split-showcase">
+        <div class="split-copy reveal">
+          <p class="section-kicker">3D 离线导航</p>
+          <h2 class="section-title">全屏 3D 视野，三套主题随昼夜切换</h2>
+          <p class="section-text">
+            基于 TruckSim Maps 离线矢量底图与 MapLibre GL JS 渲染，支持 <strong>3D 车头朝上</strong> 与 <strong>2D 正北</strong> 双视角自由切换，补齐服务区、加油站、修车厂、收费站、渡轮及铁路道口等矢量 POI 图标。
+          </p>
+
+          <div class="theme-picker" id="theme-picker">
+            <span class="theme-picker-label">配色方案</span>
+            <div class="theme-swatches" role="group" aria-label="地图主题预览">
+              <button type="button" class="theme-chip is-active" data-map-theme="night" id="theme-night">
+                <span class="swatch swatch-night" aria-hidden="true"></span>
+                SimPlay 暗夜
+              </button>
+              <button type="button" class="theme-chip" data-map-theme="midnight" id="theme-midnight">
+                <span class="swatch swatch-midnight" aria-hidden="true"></span>
+                午夜导航
+              </button>
+              <button type="button" class="theme-chip" data-map-theme="day" id="theme-day">
+                <span class="swatch swatch-day" aria-hidden="true"></span>
+                日间浅色
+              </button>
+            </div>
+          </div>
+
+          <ul class="detail-list">
+            <li>电光蓝 GPS 路线随行车实时向前裁剪</li>
+            <li>ATS 49.3 万 / ETS2 70.8 万节点 <code>mmap</code> 瞬时查询</li>
+            <li>无需联网加载底图，单机离线同样丝滑</li>
+          </ul>
+        </div>
+
+        <div class="split-media reveal">
+          <figure class="media-card" id="map-preview-card" data-theme="night">
+            <img
+              src="./media/map-navigation.png"
+              alt="SimPlay 全屏 3D 导航与红绿灯倒计时视图"
+              loading="lazy"
+              width="1440"
+              height="900"
+              data-lightbox-src="./media/map-navigation.png"
+              data-lightbox-caption="全屏 3D 导航视图：柏林矢量道路底图、电光蓝 GPS 规划路线、目的地红针、顶部红绿灯倒计时 HUD 与左下驾驶速览。"
+            />
+            <figcaption>
+              <span>柏林路段 · 实景模拟遥测</span>
+              <span id="map-theme-label">当前预览：SimPlay 暗夜</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Showcase 2: Interactive Traffic Light HUD + Corridor Filter -->
+    <section class="section">
+      <div class="container split-showcase split-reverse">
+        <div class="split-copy reveal">
+          <p class="section-kicker">红绿灯与悬浮导航</p>
+          <h2 class="section-title">切到音乐界面，前方路口依然一目了然</h2>
+          <p class="section-text">
+            切换至纯净 <strong>音乐</strong> 或 <strong>设置</strong> 界面时，顶部自动浮现半透明车载导航条：下一转向箭头、剩余距离、发光三灯倒计时环（无信号灯时自动切换限速圆标）与行程进度条，支持一键收起或点击直达全屏地图。
+          </p>
+
+          <!-- Live Interactive Floating Capsule Demo -->
+          <div class="hud-demo-wrap" aria-label="悬浮导航倒计时交互演示">
+            <div class="hud-capsule" id="hud-capsule" data-signal="red">
+              <div class="hud-turn">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M8 19v-7a5 5 0 0 1 5-5h4m0 0-3-3m3 3-3 3" />
+                </svg>
+                <div class="hud-turn-text">
+                  <strong id="hud-dist">100<span>米</span></strong>
+                  <small>18m · 14.9 km</small>
+                </div>
+              </div>
+              <div class="hud-signal">
+                <div class="hud-ring" id="hud-ring">
+                  <div class="signal-dots" aria-hidden="true">
+                    <span class="dot dot-red"></span>
+                    <span class="dot dot-amber"></span>
+                    <span class="dot dot-green"></span>
+                  </div>
+                  <strong id="hud-countdown">9s</strong>
+                </div>
+                <span class="hud-signal-dist" id="hud-signal-label">前方 17 米</span>
+              </div>
+              <div class="hud-progress">
+                <span id="hud-progress-bar"></span>
+              </div>
+            </div>
+            <p class="hud-demo-note">实时演示：点击卡片切换灯态 · 自动过滤侧路与高架桥干扰灯</p>
+          </div>
+
+          <div class="corridor-specs">
+            <div>
+              <strong>≤ 11 m</strong>
+              <span>路线横向走廊</span>
+            </div>
+            <div>
+              <strong>≤ 135 m</strong>
+              <span>前方探测距离</span>
+            </div>
+            <div>
+              <strong>|Δy| ≤ 7.5 m</strong>
+              <span>高程高度差过滤</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="split-media reveal">
+          <figure class="media-card">
+            <img
+              src="./media/music.png"
+              alt="SimPlay 桌面全屏音乐播放器与车载悬浮导航小窗"
+              loading="lazy"
+              width="1440"
+              height="900"
+              data-lightbox-src="./media/music.png"
+              data-lightbox-caption="桌面全屏音乐播放器：随封面色彩动态变化的流光背景、Windows SMTC 播放控制、独立应用音量调节与顶部悬浮导航倒计时卡片。"
+            />
+            <figcaption>
+              <span>Windows SMTC 遥控 · 独立应用音量</span>
+              <span>点击查看大图</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Showcase 3: Environment Check & Auto Installer -->
+    <section class="section section-alt">
+      <div class="container split-showcase">
+        <div class="split-copy reveal">
+          <p class="section-kicker">开箱即用</p>
+          <h2 class="section-title">启动自检，插件与离线底图一键装齐</h2>
+          <p class="section-text">
+            不再需要手动翻目录找 <code>plugins</code> 文件夹。SimPlay 启动时自动扫描 Steam、注册表与游戏版本号，主界面提示缺失项，一键完成安装、更新、卸载与离线矢量底图流式下载。
+          </p>
+          <ul class="detail-list">
+            <li>内置 MIT 开源 <code>scs-telemetry.dll</code>（RenCloud）</li>
+            <li>内置 MIT 开源 <code>ets2la_plugin.dll</code>（支持 v1.59–v1.62）</li>
+            <li>自动校验并下载 TruckSim Maps 离线地图（约 171 MB）</li>
+            <li>内置 <code>SimPlay.exe --demo</code> 实景试驾，无游戏也能测</li>
+          </ul>
+        </div>
+
+        <div class="split-media reveal">
+          <figure class="media-card">
+            <img
+              src="./media/setup-installer.png"
+              alt="SimPlay 运行环境检查与开源插件一键安装界面"
+              loading="lazy"
+              width="1440"
+              height="900"
+              data-lightbox-src="./media/setup-installer.png"
+              data-lightbox-caption="运行环境检查与一键安装弹窗：自动识别欧卡 2 与美卡目录及版本号，一键管理 MIT 开源插件与离线底图。"
+            />
+            <figcaption>
+              <span>自动识别 ETS2 / ATS 目录与游戏版本</span>
+              <span>点击查看大图</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Secondary Screen Showcase -->
+    <section class="section" id="mobile">
+      <div class="container">
+        <div class="section-head section-head-center reveal">
+          <p class="section-kicker">手机局域网副屏</p>
+          <h2 class="section-title">横屏放仪表架，竖屏当遥控器</h2>
+          <p class="section-sub">
+            同一局域网下打开本地 HTTPS 地址即可连上，支持添加到主屏幕（PWA）、全屏显示与屏幕常亮，零公网延迟，断网照常用。
+          </p>
+        </div>
+
+        <div class="mobile-stage reveal">
+          <figure class="device-frame device-landscape">
+            <img
+              src="./media/mobile-landscape.png"
+              alt="SimPlay 手机横屏播放器与顶部悬浮导航卡片"
+              loading="lazy"
+              width="860"
+              height="398"
+              data-lightbox-src="./media/mobile-landscape.png"
+              data-lightbox-caption="手机横屏副屏：左侧紧凑导航栏，顶部车载悬浮转向与红绿灯倒计时卡片，下方流光播放器。"
+            />
+            <figcaption>横屏模式 · 车载中控比例</figcaption>
+          </figure>
+
+          <figure class="device-frame device-portrait">
+            <img
+              src="./media/mobile-portrait.png"
+              alt="SimPlay 手机竖屏播放器与顶部悬浮导航卡片"
+              loading="lazy"
+              width="368"
+              height="798"
+              data-lightbox-src="./media/mobile-portrait.png"
+              data-lightbox-caption="手机竖屏副屏：单手友好顶栏切换、悬浮红绿灯倒计时卡片、封面流光与独立音量滑杆。"
+            />
+            <figcaption>竖屏模式 · 单手控车切歌</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Start -->
+    <section class="section section-alt" id="quickstart">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="section-kicker">快速开始</p>
+          <h2 class="section-title">四步点亮你的副屏驾驶舱</h2>
+        </div>
+
+        <ol class="steps-grid reveal">
+          <li class="step-card">
+            <span class="step-num">01</span>
+            <h3>运行主程序</h3>
+            <p>前往 Release 下载 <code>SimPlay-v0.3.6.1-Windows-x64.exe</code> 双击运行，支持 Windows 10 / 11 x64（复用系统内置 WebView2）。</p>
+          </li>
+          <li class="step-card">
+            <span class="step-num">02</span>
+            <h3>一键装齐插件与底图</h3>
+            <p>点击左上角提示胶囊，选择「一键安装全部缺失项」，自动部署遥测与红绿灯插件并下载约 171 MB 离线矢量底图，重启一次游戏生效。</p>
+          </li>
+          <li class="step-card">
+            <span class="step-num">03</span>
+            <h3>无游戏也能先试驾</h3>
+            <p>在 <strong>设置 → 模拟驾驶测试</strong> 中打开开关，或带参数启动命令行，即可沿 4 套真实柏林道路场景体验 20Hz 实时遥测与红绿灯。</p>
+            <div class="code-pill">
+              <code id="demo-cmd">SimPlay.exe --demo</code>
+              <button type="button" class="copy-btn" id="copy-demo-btn" data-copy="SimPlay.exe --demo">复制</button>
+            </div>
+          </li>
+          <li class="step-card">
+            <span class="step-num">04</span>
+            <h3>连接手机局域网副屏</h3>
+            <p>确保手机与电脑处于同一局域网，在 <strong>设置 → 局域网副屏 → 证书与手机安装</strong> 按引导信任本地证书，打开 HTTPS 地址并添加到主屏幕。</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Changelog & Credits -->
+    <section class="section" id="changelog">
+      <div class="container changelog-layout reveal">
+        <div>
+          <p class="section-kicker">更新日志</p>
+          <h2 class="section-title">持续进化的开源项目</h2>
+          <p class="section-text">
+            SimPlay 原创代码采用 <strong>0BSD（Zero-Clause BSD）</strong> 许可，可自由使用、修改、分享与再分发。
+          </p>
+          <div class="credits-block">
+            <p class="credits-title">上游开源致谢</p>
+            <p class="credits-links">
+              <a href="https://github.com/RenCloud/scs-sdk-plugin" target="_blank" rel="noreferrer">RenCloud/scs-sdk-plugin</a>
+              <span>·</span>
+              <a href="https://github.com/ETS2LA/ETS2LA" target="_blank" rel="noreferrer">ETS2LA/ETS2LA</a>
+              <span>·</span>
+              <a href="https://github.com/truckermudgeon/maps" target="_blank" rel="noreferrer">TruckSim Maps</a>
+              <span>·</span>
+              <span>MapLibre GL JS</span>
+              <span>·</span>
+              <span>PMTiles</span>
+              <span>·</span>
+              <span>Proj4js</span>
+              <span>·</span>
+              <span>Lucide</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="changelog-list">
+          <details class="release-item" open>
+            <summary>
+              <span class="release-tag">v0.3.6.1</span>
+              <span class="release-date">2026-12-27</span>
+              <span class="release-title">GPS 导航路线、红绿灯倒计时与一键安装器</span>
+            </summary>
+            <ul>
+              <li>新增游戏内实时 GPS 规划路线、电光蓝导航路径与目的地红针定位（零常驻内存 <code>SPND</code> 节点索引）。</li>
+              <li>新增路线级红绿灯与道闸倒计时 HUD，三重过滤屏蔽侧路与高架桥干扰灯。</li>
+              <li>新增桌面与手机横竖屏车载风格悬浮导航与红绿灯小窗。</li>
+              <li>新增运行环境自检与 MIT 开源插件一键安装器（支持 v1.59–v1.62）。</li>
+              <li>新增 4 套真实柏林道路 20Hz 模拟驾驶测试场景与 <code>--demo</code> 参数。</li>
+              <li>重构恒定全宽 WebGL 画布切页动效，彻底修复行驶中地图拖动与缩放回弹。</li>
+            </ul>
+          </details>
+
+          <details class="release-item">
+            <summary>
+              <span class="release-tag release-tag-muted">v0.3.5</span>
+              <span class="release-date">2026-11-28</span>
+              <span class="release-title">首个公开发布版本</span>
+            </summary>
+            <ul>
+              <li>Windows 驾驶仪表副屏与 ETS2 / ATS 离线矢量地图定位。</li>
+              <li>Windows SMTC 音乐遥控、封面流光背景与独立应用音量调节。</li>
+              <li>局域网 HTTPS 手机副屏支持（横竖屏自适应与 PWA）。</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom CTA -->
+    <section class="section final-cta">
+      <div class="container final-cta-inner reveal">
+        <img src="./brand/simplay-mark.png" alt="SimPlay" class="final-mark" width="128" height="49" />
+        <h2>准备好把副屏变成你的卡车驾驶舱了吗？</h2>
+        <p>免费、开源、本地低延迟运行，下载即用。</p>
+        <div class="hero-cta hero-cta-center">
+          <a
+            href="https://github.com/plutoastyy/SimPlay/releases/download/v0.3.6.1/SimPlay-v0.3.6.1-Windows-x64.exe"
+            class="btn btn-primary"
+            id="footer-download-btn"
+          >
+            下载 SimPlay v0.3.6.1
+          </a>
+          <a
+            href="https://github.com/plutoastyy/SimPlay/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            class="btn btn-secondary"
+            id="footer-releases-btn"
+          >
+            查看全部版本与 SHA256
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <span>SimPlay</span>
+        <span class="meta-dot" aria-hidden="true">·</span>
+        <span>0BSD License</span>
+        <span class="meta-dot" aria-hidden="true">·</span>
+        <span>截图取自 v0.3.6.1 演示曲目与内置实景模拟遥测</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/plutoastyy/SimPlay" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/plutoastyy/SimPlay/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">更新日志</a>
+        <a href="https://github.com/plutoastyy/SimPlay/blob/main/README.en.md" target="_blank" rel="noreferrer">English README</a>
+        <a href="https://github.com/plutoastyy/SimPlay/blob/main/LICENSE" target="_blank" rel="noreferrer">LICENSE</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="截图放大预览">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭预览">×</button>
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="上一张">‹</button>
+    <figure class="lightbox-figure">
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="下一张">›</button>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
