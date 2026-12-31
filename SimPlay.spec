@@ -9,16 +9,16 @@ from PyInstaller.utils.win32.versioninfo import (
 root = Path(SPECPATH)
 version = VSVersionInfo(
     ffi=FixedFileInfo(
-        filevers=(0, 3, 6, 1), prodvers=(0, 3, 6, 1),
+        filevers=(0, 3, 7, 1), prodvers=(0, 3, 7, 1),
         mask=0x3F, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0),
     ),
     kids=[
         StringFileInfo([StringTable("040904B0", [
             StringStruct("FileDescription", "SimPlay"),
-            StringStruct("FileVersion", "0.3.6.1"),
+            StringStruct("FileVersion", "0.3.7.1"),
             StringStruct("OriginalFilename", "SimPlay.exe"),
             StringStruct("ProductName", "SimPlay"),
-            StringStruct("ProductVersion", "0.3.6.1"),
+            StringStruct("ProductVersion", "0.3.7.1"),
         ])]),
         VarFileInfo([VarStruct("Translation", [1033, 1200])]),
     ],

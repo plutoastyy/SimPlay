@@ -14,6 +14,8 @@
   <script defer src="vendor/map/pmtiles.js"></script>
   <script defer src="vendor/map/proj4.js"></script>
   <script defer src="icons.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="qr.js"></script>
   <script defer src="kawarp-local.js"></script>
   <script defer src="fluid.js"></script>
   <script defer src="screen-awake.js"></script>
@@ -29,10 +31,10 @@
       <div class="clock"><time id="clock">--:--</time><span id="connection" title="正在连接"></span></div>
       <nav aria-label="主导航">
         <span class="dock-indicator" aria-hidden="true"></span>
-        <button data-view="home" data-icon="LayoutGrid" aria-label="首页" title="首页"></button>
-        <button data-view="map" data-icon="Map" aria-label="地图" title="地图"></button>
-        <button data-view="music" data-icon="Disc3" aria-label="音乐" title="音乐"></button>
-        <button data-view="settings" data-icon="Settings" aria-label="设置" title="设置"></button>
+        <button data-view="home" data-icon="LayoutGrid" data-i18n-title="nav.home" aria-label="首页" title="首页"></button>
+        <button data-view="map" data-icon="Map" data-i18n-title="nav.map" aria-label="地图" title="地图"></button>
+        <button data-view="music" data-icon="Disc3" data-i18n-title="nav.music" aria-label="音乐" title="音乐"></button>
+        <button data-view="settings" data-icon="Settings" data-i18n-title="nav.settings" aria-label="设置" title="设置"></button>
       </nav>
       <img class="dock-mark" src="brand/simplay-mark.png" alt="SimPlay">
     </aside>
@@ -42,12 +44,28 @@
       <div class="status-card status-empty telemetry-empty" id="telemetryEmpty"><strong>游戏未连接</strong><span>欧卡 2 / 美卡</span></div>
       <article class="status-card" id="vehicleCard" hidden>
         <div class="telemetry-face vehicle-face">
-          <h2><span data-icon="Truck"></span>车辆状态</h2>
+          <div class="vehicle-head">
+            <h2><span data-icon="Truck"></span><span data-i18n="card.vehicle">车辆状态</span></h2>
+            <div class="truck-indicators" id="truckIndicators" aria-label="车辆指示灯">
+              <span class="ind ind-blinker" id="indLeft" data-ind="left" title="左转向灯" aria-hidden="true">◀</span>
+              <span class="ind ind-beam" id="indBeam" data-ind="beam" title="车灯" aria-hidden="true"></span>
+              <span class="ind ind-badge" id="indRetarder" data-ind="retarder" title="缓速器" hidden>R</span>
+              <span class="ind ind-badge" id="indPark" data-ind="park" title="手刹" hidden>P</span>
+              <span class="ind ind-badge" id="indAir" data-ind="air" title="气压警告" hidden>!</span>
+              <span class="ind ind-blinker" id="indRight" data-ind="right" title="右转向灯" aria-hidden="true">▶</span>
+            </div>
+          </div>
           <p class="telemetry-note" id="truckGame"></p>
           <div class="telemetry-dials">
             <dl class="speed-dial">
               <dt class="telemetry-label">车速</dt>
-              <dd class="speed-reading"><span class="speed-number" id="truckSpeed">—</span><span class="speed-unit">km/h</span></dd>
+              <dd class="speed-reading">
+                <span class="speed-number" id="truckSpeed">—</span>
+                <span class="speed-subrow">
+                  <span class="speed-unit" id="truckSpeedUnit">km/h</span>
+                  <span class="gear-pill" id="truckGear" hidden>N</span>
+                </span>
+              </dd>
             </dl>
             <dl class="speed-badges">
               <div>
@@ -76,9 +94,12 @@
       </article>
       <article class="status-card" id="jobCard" hidden>
         <div class="telemetry-face job-face">
-          <h2><span data-icon="Package"></span>货物与行程</h2>
+          <div class="job-head">
+            <h2><span data-icon="Package"></span><span data-i18n="card.job">货物与行程</span></h2>
+            <span class="route-clock" id="routeClock" hidden></span>
+          </div>
           <p class="telemetry-cargo" id="cargoType">当前无运单</p>
-          <dl class="telemetry-eta"><dt>剩余</dt><dd id="routeTime">—</dd></dl>
+          <dl class="telemetry-eta"><dt data-i18n="card.remaining">剩余</dt><dd id="routeTime">—</dd></dl>
           <dl class="telemetry-meters">
             <div class="telemetry-meter" data-meter="trailer">
               <dt><span class="telemetry-label">挂车损伤</span><span class="instrument-icon instrument-trailer" aria-hidden="true"></span></dt>
@@ -138,13 +159,14 @@
             </div>
           </div>
           <div class="map-tools" id="mapTools" hidden>
-            <button type="button" id="mapZoomIn" data-icon="Plus" title="放大" aria-label="放大"></button>
-            <button type="button" id="mapZoomOut" data-icon="Minus" title="缩小" aria-label="缩小"></button>
+            <button type="button" id="mapZoomIn" data-icon="Plus" data-i18n-title="map.zoom_in" title="放大" aria-label="放大"></button>
+            <button type="button" id="mapZoomOut" data-icon="Minus" data-i18n-title="map.zoom_out" title="缩小" aria-label="缩小"></button>
             <button type="button" id="mapCameraMode" data-icon="Navigation2" title="导航视角（车头朝上）" aria-label="切换地图视角" aria-pressed="true"></button>
-            <button type="button" id="mapFollow" data-icon="LocateFixed" title="回到车辆并跟随" aria-label="回到车辆并跟随" aria-pressed="false" disabled></button>
+            <button type="button" id="mapFollow" data-icon="LocateFixed" data-i18n-title="map.follow" title="回到车辆并跟随" aria-label="回到车辆并跟随" aria-pressed="false" disabled></button>
           </div>
           <div class="map-hud" id="mapHud" hidden aria-label="驾驶速览">
-            <span class="map-hud-speed"><strong id="mapHudSpeed">—</strong><small>km/h</small></span>
+            <span class="map-hud-speed"><strong id="mapHudSpeed">—</strong><small id="mapHudUnit">km/h</small></span>
+            <span class="map-hud-gear" id="mapHudGear" hidden>N</span>
             <span class="map-hud-limit" id="mapHudLimit" hidden>—</span>
             <span class="map-hud-nav" id="mapHudNav" hidden></span>
           </div>
@@ -171,10 +193,10 @@
       <section class="music-view" id="musicView" data-state="inactive" aria-hidden="true" inert>
         <div class="fluid" aria-hidden="true"><canvas id="fluidCanvas"></canvas></div>
         <header class="view-header">
-          <h1>正在播放</h1>
+          <h1 data-i18n="music.now_playing">正在播放</h1>
           <div class="music-header-right">
-            <button type="button" class="mini-nav-restore" id="miniNavRestore" hidden title="显示悬浮导航小窗" aria-label="显示悬浮导航小窗">
-              <span data-icon="Navigation2" aria-hidden="true"></span><span>导航</span>
+            <button type="button" class="mini-nav-restore" id="miniNavRestore" hidden data-i18n-title="mini.restore" title="显示悬浮导航小窗" aria-label="显示悬浮导航小窗">
+              <span data-icon="Navigation2" aria-hidden="true"></span><span data-i18n="mini.nav">导航</span>
             </button>
             <span id="musicSource">SimPlay</span>
           </div>
@@ -199,7 +221,7 @@
               <button data-action="repeat" data-icon="Repeat" title="循环播放" aria-label="循环播放" aria-pressed="false" disabled></button>
             </div>
             <div class="volume-row">
-              <label for="appVolume">应用音量</label>
+              <label for="appVolume" data-i18n="music.app_volume">应用音量</label>
               <input id="appVolume" class="seek volume-control" type="range" min="0" max="100" value="0" disabled>
               <output id="volumeValue" for="appVolume">—</output>
             </div>
@@ -209,88 +231,166 @@
       </section>
 
       <section class="settings-view" id="settingsView" data-state="inactive" aria-hidden="true" inert>
-        <header class="view-header"><h1>设置</h1><span>SimPlay <span id="version">0.3.6.1</span></span></header>
+        <header class="view-header"><h1 data-i18n="settings.title">设置</h1><span>SimPlay <span id="version">0.3.7.1</span></span></header>
         <div class="settings-content">
+          <div class="setting-row" id="relayModeRow" hidden>
+            <div>
+              <h2 data-i18n="settings.relay_title">外置设备纯推送模式（省资源）</h2>
+              <p data-i18n="settings.relay_desc">彻底关闭本机地图与流光 WebGL 渲染，仅向手机、平板或外置副屏推送实时数据，大幅降低本机 CPU/GPU 占用</p>
+            </div>
+            <button id="enterRelayBtn" class="button setup-primary" type="button" data-i18n="settings.relay_enter">进入纯推送模式</button>
+          </div>
+          <div class="setting-row" id="relayAutoRow" hidden>
+            <div>
+              <h2 id="relayAutoLabel" data-i18n="settings.relay_autostart">启动时默认进入纯推送模式</h2>
+              <p id="relayAutoDesc" data-i18n="settings.relay_autostart_desc">专为长期使用手机/平板副屏设计，开机启动时不加载本机 WebGL 地图</p>
+            </div>
+            <button id="relayAutoToggle" class="setting-switch" type="button" role="switch"
+              aria-checked="false" aria-labelledby="relayAutoLabel" aria-describedby="relayAutoDesc"></button>
+          </div>
           <div class="setting-row" id="fullscreenRow" hidden>
-            <div><h2>屏幕显示</h2><p id="fullscreenStatus" role="status" hidden></p></div>
-            <button id="fullscreenButton" class="button" type="button">进入全屏</button>
+            <div><h2 data-i18n="settings.fullscreen">屏幕显示</h2><p id="fullscreenStatus" role="status" hidden></p></div>
+            <button id="fullscreenButton" class="button" type="button" data-i18n="settings.fullscreen_enter">进入全屏</button>
+          </div>
+          <div class="setting-row" id="onTopRow" hidden>
+            <div>
+              <h2 id="onTopLabel" data-i18n="settings.on_top">窗口置顶显示</h2>
+              <p id="onTopDesc" data-i18n="settings.on_top_desc">将 SimPlay 保持在其他窗口最前方，适合单屏小窗或悬浮副屏</p>
+            </div>
+            <button id="alwaysOnTopToggle" class="setting-switch" type="button" role="switch"
+              aria-checked="false" aria-labelledby="onTopLabel" aria-describedby="onTopDesc"></button>
           </div>
           <div class="setting-row" id="setupSettingsRow" hidden>
             <div>
-              <h2>运行环境与开源插件安装</h2>
-              <p id="setupSettingsSummary" role="status">每次启动自动检查游戏插件与离线地图</p>
+              <h2 data-i18n="settings.setup_title">运行环境与开源插件安装</h2>
+              <p id="setupSettingsSummary" role="status" data-i18n="settings.setup_summary">每次启动自动检查游戏插件与离线地图</p>
             </div>
-            <button id="openSetupModal" class="button" type="button">检查与安装</button>
+            <button id="openSetupModal" class="button" type="button" data-i18n="settings.setup_btn">检查与安装</button>
           </div>
           <div class="setting-row" id="simModeRow" hidden>
             <div>
-              <h2 id="simModeLabel">模拟驾驶测试（无需打开游戏）</h2>
-              <p id="simModeStatus" role="status">沿真实柏林道路模拟行车、GPS 路线、红绿灯倒计时与音乐悬浮导航</p>
+              <h2 id="simModeLabel" data-i18n="settings.sim_title">模拟驾驶测试（无需打开游戏）</h2>
+              <p id="simModeStatus" role="status" data-i18n="settings.sim_desc_off">沿真实柏林道路模拟行车、GPS 路线、红绿灯倒计时与音乐悬浮导航</p>
             </div>
             <div class="setting-controls-inline">
               <select id="simScenario" aria-label="模拟驾驶场景">
-                <option value="full_drive">综合路线试驾</option>
-                <option value="signal_stop">路口红绿灯倒计时</option>
-                <option value="highway_cruise">高速巡航（无红绿灯）</option>
-                <option value="free_roam">无导航自由驾驶</option>
+                <option value="full_drive" data-i18n="settings.sim_full">综合路线试驾</option>
+                <option value="signal_stop" data-i18n="settings.sim_signal">路口红绿灯倒计时</option>
+                <option value="highway_cruise" data-i18n="settings.sim_highway">高速巡航（无红绿灯）</option>
+                <option value="night_drive" data-i18n="settings.sim_night">夜间高速（自动暗夜+超速）</option>
+                <option value="free_roam" data-i18n="settings.sim_free">无导航自由驾驶</option>
               </select>
               <button id="simModeToggle" class="setting-switch" type="button" role="switch"
                 aria-checked="false" aria-labelledby="simModeLabel" aria-describedby="simModeStatus"></button>
             </div>
           </div>
           <div class="setting-row">
-            <h2><label for="mapGame">游戏地图</label></h2>
-            <select id="mapGame">
-              <option value="auto">自动识别</option>
-              <option value="ets2">欧卡 2</option>
-              <option value="ats">美卡</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <h2><label for="mapTheme">地图配色</label></h2>
-            <select id="mapTheme">
-              <option value="simplay">SimPlay 暗夜</option>
-              <option value="midnight">午夜导航</option>
-              <option value="daylight">日间浅色</option>
+            <div>
+              <h2><label for="langSelect" data-i18n="settings.language">界面语言</label></h2>
+              <p data-i18n="settings.language_desc">切换仪表、导航与设置界面的显示语言</p>
+            </div>
+            <select id="langSelect">
+              <option value="zh">简体中文</option>
+              <option value="en">English</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
-              <h2 id="signalHudLabel">红绿灯与道闸倒计时</h2>
+              <h2><label for="unitsSelect" data-i18n="settings.units">速度与里程单位</label></h2>
+              <p data-i18n="settings.units_desc">自动模式：欧卡 2 使用公制（km/h · L），美卡使用英制（mph · gal）</p>
+            </div>
+            <select id="unitsSelect">
+              <option value="auto" data-i18n="settings.units_auto">跟随游戏自动切换</option>
+              <option value="metric" data-i18n="settings.units_metric">公制（km/h · km · L）</option>
+              <option value="imperial" data-i18n="settings.units_imperial">英制（mph · mi · gal）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <h2><label for="mapGame" data-i18n="settings.map_game">游戏地图</label></h2>
+            <select id="mapGame">
+              <option value="auto" data-i18n="settings.map_game_auto">自动识别</option>
+              <option value="ets2" data-i18n="game.ets2">欧卡 2</option>
+              <option value="ats" data-i18n="game.ats">美卡</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <h2><label for="mapTheme" data-i18n="settings.map_theme">地图配色</label></h2>
+              <p data-i18n="settings.map_theme_desc">自动日夜模式会跟随车辆大灯或游戏内昼夜时间自动切换浅色/暗夜地图</p>
+            </div>
+            <select id="mapTheme">
+              <option value="auto" data-i18n="settings.theme_auto">自动日夜（随车灯/时间）</option>
+              <option value="simplay" data-i18n="settings.theme_simplay">SimPlay 暗夜</option>
+              <option value="midnight" data-i18n="settings.theme_midnight">午夜导航</option>
+              <option value="daylight" data-i18n="settings.theme_daylight">日间浅色</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <h2 id="speedAlertLabel" data-i18n="settings.speed_alert">超速呼吸提醒</h2>
+              <p id="speedAlertDesc" data-i18n="settings.speed_alert_desc">车速超出当前限速 5 km/h（或 3 mph）时，限速圆标亮起红色脉冲提示</p>
+            </div>
+            <button id="speedAlertToggle" class="setting-switch" type="button" role="switch"
+              aria-checked="true" aria-labelledby="speedAlertLabel" aria-describedby="speedAlertDesc"></button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <h2 id="signalHudLabel" data-i18n="settings.signal_title">红绿灯与道闸倒计时</h2>
               <p id="signalHudStatus" role="status">等待扩展插件（可在上方「运行环境与开源插件安装」一键安装 ets2la_plugin.dll，支持 1.59–1.62）</p>
-              <p><a id="signalPluginLink" href="https://github.com/ETS2LA/ETS2LA/tree/main/Assets/SDKs" target="_blank" rel="noopener noreferrer">查看开源插件源码 (ETS2LA · MIT)</a></p>
+              <p><a id="signalPluginLink" href="https://github.com/ETS2LA/ETS2LA/tree/main/Assets/SDKs" target="_blank" rel="noopener noreferrer" data-i18n="settings.signal_source_link">查看开源插件源码 (ETS2LA · MIT)</a></p>
             </div>
             <button id="signalHudToggle" class="setting-switch" type="button" role="switch"
               aria-checked="true" aria-labelledby="signalHudLabel" aria-describedby="signalHudStatus"></button>
           </div>
           <div class="setting-row">
-            <div><h2>封面流光</h2><p id="engineStatus"></p></div>
+            <div><h2 data-i18n="settings.fluid_title">封面流光</h2><p id="engineStatus"></p></div>
             <div class="segment" role="group" aria-label="流光画质">
-              <button data-fluid="best">极致</button>
-              <button data-fluid="eco">省电</button>
-              <button data-fluid="static">静态</button>
+              <button data-fluid="best" data-i18n="settings.fluid_best">极致</button>
+              <button data-fluid="eco" data-i18n="settings.fluid_eco">省电</button>
+              <button data-fluid="static" data-i18n="settings.fluid_static">静态</button>
             </div>
           </div>
           <div class="setting-row" id="volumeRestoreRow" hidden>
-            <div><h2 id="volumeRestoreLabel">退出时恢复播放器音量</h2><p id="volumeRestoreStatus">恢复本次调节前的音量。关闭后，退出时会提示手动调回。</p></div>
+            <div><h2 id="volumeRestoreLabel" data-i18n="settings.vol_restore">退出时恢复播放器音量</h2><p id="volumeRestoreStatus" data-i18n="settings.vol_restore_desc">恢复本次调节前的音量。关闭后，退出时会提示手动调回。</p></div>
             <button id="volumeRestore" class="setting-switch" type="button" role="switch"
               aria-checked="false" aria-labelledby="volumeRestoreLabel" aria-describedby="volumeRestoreStatus"></button>
           </div>
-          <div class="setting-row" id="lanRow" hidden>
-            <div><h2>局域网副屏</h2><p id="lanAddress"></p>
-              <p><a id="mobileSetupLink" href="/setup">证书与手机安装</a></p>
+          <div class="setting-row lan-setting-row" id="lanRow" hidden>
+            <div>
+              <h2 data-i18n="settings.lan_title">局域网副屏</h2>
+              <p id="lanAddress"></p>
+              <p><a id="mobileSetupLink" href="/setup" data-i18n="settings.lan_setup_link">证书与手机安装</a></p>
               <p id="mobileInstallStatus" role="status" hidden></p>
+              <div class="firewall-bar" id="firewallRow" hidden>
+                <span class="firewall-icon" id="firewallIcon" data-icon="ShieldCheck" aria-hidden="true"></span>
+                <span class="firewall-text" id="firewallStatus"></span>
+                <button id="allowFirewallBtn" class="button firewall-btn" type="button" hidden data-i18n="settings.fw_allow_btn">一键放行防火墙</button>
+              </div>
             </div>
-            <button id="copyAddress" class="button icon-button" data-icon="Copy" title="复制地址" aria-label="复制地址"></button>
-            <button id="mobileInstall" class="button" type="button" hidden>安装 SimPlay</button>
+            <div class="setting-controls-inline">
+              <button id="toggleQr" class="button icon-button" data-icon="QrCode" data-i18n-title="settings.lan_qr" title="扫码连接" aria-label="扫码连接" aria-expanded="false"></button>
+              <button id="copyAddress" class="button icon-button" data-icon="Copy" data-i18n-title="settings.lan_copy" title="复制地址" aria-label="复制地址"></button>
+              <button id="mobileInstall" class="button" type="button" hidden>安装 SimPlay</button>
+            </div>
+            <div class="lan-qr-panel" id="lanQrPanel" hidden>
+              <div class="lan-qr-box" id="lanQrCanvas"></div>
+              <div class="lan-qr-meta">
+                <div class="segment lan-qr-tabs" role="group">
+                  <button type="button" data-qr-target="setup" aria-pressed="true" data-i18n="settings.lan_qr_setup">首次配对（证书安装）</button>
+                  <button type="button" data-qr-target="direct" aria-pressed="false" data-i18n="settings.lan_qr_direct">已装证书（HTTPS 直连）</button>
+                </div>
+                <p id="lanQrHint" class="lan-qr-hint"></p>
+                <code id="lanQrUrl" class="lan-qr-url"></code>
+              </div>
+            </div>
           </div>
           <div class="setting-row">
-            <div><h2 id="awakeLabel">保持屏幕常亮</h2><p id="awakeStatus" role="status">正在申请常亮</p></div>
+            <div><h2 id="awakeLabel" data-i18n="settings.awake_title">保持屏幕常亮</h2><p id="awakeStatus" role="status" data-i18n="settings.awake_status">正在申请常亮</p></div>
             <button id="screenAwake" class="setting-switch" type="button" role="switch"
               aria-checked="true" aria-labelledby="awakeLabel" aria-describedby="awakeStatus"></button>
           </div>
           <div class="setting-row">
-            <div><h2 id="pixelShiftLabel">OLED 像素位移</h2><p id="pixelShiftStatus" role="status">等待常亮</p></div>
+            <div><h2 id="pixelShiftLabel" data-i18n="settings.pixel_shift_title">OLED 像素位移</h2><p id="pixelShiftStatus" role="status" data-i18n="settings.pixel_shift_status">等待常亮</p></div>
             <button id="pixelShift" class="setting-switch" type="button" role="switch"
               aria-checked="true" aria-labelledby="pixelShiftLabel" aria-describedby="pixelShiftStatus"></button>
           </div>
@@ -366,6 +466,54 @@
           <span data-icon="Download" aria-hidden="true"></span><span id="setupInstallAllText">一键安装全部缺失项</span>
         </button>
       </footer>
+    </div>
+  </div>
+  <div class="relay-overlay" id="relayOverlay" hidden>
+    <div class="relay-shell">
+      <header class="relay-header">
+        <div class="relay-brand">
+          <img src="brand/simplay-mark.png" alt="SimPlay">
+          <div>
+            <span class="relay-badge" data-i18n="relay.badge">纯推送模式 · 本机渲染已关闭</span>
+            <h1 data-i18n="relay.title">SimPlay 外置副屏推送端</h1>
+          </div>
+        </div>
+        <button type="button" class="button setup-primary" id="exitRelayBtn" data-i18n="relay.exit">恢复完整界面</button>
+      </header>
+      <p class="relay-subtitle" data-i18n="relay.subtitle">本机已释放地图与流光 WebGL 显存；无外置设备在线时后台自动降频休眠，最大化保留游戏帧率。</p>
+      <div class="relay-stats">
+        <div class="relay-stat-card">
+          <span class="relay-stat-label" data-i18n="relay.devices_label">已连接外置设备</span>
+          <strong id="relayDevicesValue">—</strong>
+          <span class="relay-stat-sub" id="relayDevicesIps"></span>
+        </div>
+        <div class="relay-stat-card">
+          <span class="relay-stat-label" data-i18n="relay.game_label">游戏数据源</span>
+          <strong id="relayGameValue">—</strong>
+          <span class="relay-stat-sub" id="relayGameSub"></span>
+        </div>
+      </div>
+      <div class="relay-pair-card" id="relayPairCard">
+        <div class="lan-qr-box" id="relayQrCanvas"></div>
+        <div class="relay-pair-meta">
+          <span class="relay-stat-label" data-i18n="relay.address_label">局域网推送地址</span>
+          <div class="segment lan-qr-tabs" role="group">
+            <button type="button" data-relay-qr="setup" aria-pressed="true" data-i18n="settings.lan_qr_setup">首次配对（证书安装）</button>
+            <button type="button" data-relay-qr="direct" aria-pressed="false" data-i18n="settings.lan_qr_direct">已装证书（HTTPS 直连）</button>
+          </div>
+          <p class="lan-qr-hint" id="relayQrHint"></p>
+          <div class="relay-url-row">
+            <code class="lan-qr-url" id="relayQrUrl"></code>
+            <button type="button" class="button icon-button" id="relayCopyBtn" data-icon="Copy" data-i18n-title="settings.lan_copy" title="复制地址" aria-label="复制地址"></button>
+          </div>
+          <div class="firewall-bar" id="relayFirewallRow" hidden>
+            <span class="firewall-icon" id="relayFirewallIcon" data-icon="ShieldCheck" aria-hidden="true"></span>
+            <span class="firewall-text" id="relayFirewallText"></span>
+            <button type="button" class="button firewall-btn" id="relayFirewallBtn" hidden data-i18n="settings.fw_allow_btn">一键放行防火墙</button>
+          </div>
+        </div>
+      </div>
+      <p class="relay-tip" data-i18n="relay.cli_tip">进阶提示：命令行运行 SimPlay.exe --headless 可完全不创建窗口进程，纯后台推送。</p>
     </div>
   </div>
   <div id="toast" role="status" aria-hidden="true"></div>

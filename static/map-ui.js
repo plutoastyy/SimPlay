@@ -685,7 +685,11 @@
     const themeKey = 'simplay_map_theme';
     let preference = 'auto';
     let cameraMode = 'nav';
+    let themePreference = 'simplay';
     let themeName = 'simplay';
+    let autoThemeTimer = null;
+    let pendingAutoTheme = null;
+    const tr = (key) => window.simplayI18n?.t(key) ?? key;
 
     try {
       const saved = localStorage.getItem(preferenceKey);
@@ -697,11 +701,14 @@
     } catch (_) {}
     try {
       const savedTheme = localStorage.getItem(themeKey);
-      if (Object.hasOwn(themes, savedTheme)) themeName = savedTheme;
+      if (savedTheme === 'auto' || Object.hasOwn(themes, savedTheme)) {
+        themePreference = savedTheme;
+        themeName = savedTheme === 'auto' ? 'simplay' : savedTheme;
+      }
     } catch (_) {}
 
     select.value = preference;
-    if (themeSelect) themeSelect.value = themeName;
+    if (themeSelect) themeSelect.value = themePreference;
     if (stage) stage.dataset.mapTheme = themeName;
 
     let detectedGame = null;
@@ -737,6 +744,7 @@
     let lastMapHeight = 0;
     let activeRoute = null; // { game, coords: [[lng, lat], ...], dest: { point, label } }
     let lastTrimKey = '';
+    let lastTrimAt = 0;
     let semaphoreFeatures = [];
     let semaphoreKey = '';
     let signalsVisible = true;
@@ -748,11 +756,15 @@
       const iconName = isNav ? 'Navigation2' : 'Compass';
       cameraButton.dataset.icon = iconName;
       cameraButton.setAttribute('aria-pressed', String(isNav));
-      cameraButton.title = isNav ? '导航视角（车头朝上 · 3D）' : '正北视角（2D 平面）';
+      cameraButton.title = isNav ? tr('map.cam_nav') : tr('map.cam_north');
       cameraButton.setAttribute('aria-label', cameraButton.title);
       window.renderSimplayIcon?.(cameraButton, iconName);
     }
     syncCameraButton();
+    window.addEventListener('simplay:lang-change', () => {
+      syncCameraButton();
+      syncPosition();
+    });
 
     function clearCameraEase() {
       cameraEasing = false;
@@ -920,9 +932,12 @@
         return;
       }
       const truckPt = targetPose && liveGame === selectedGame ? targetPose.point : null;
+      const nowMs = performance.now();
+      if (!force && lastTrimKey && (nowMs - lastTrimAt) < 180) return;
       const key = `${activeRoute.key}|${truckPt ? truckPt[0].toFixed(4) + ',' + truckPt[1].toFixed(4) : 'none'}`;
       if (!force && key === lastTrimKey) return;
       lastTrimKey = key;
+      lastTrimAt = nowMs;
 
       const lineCoords = trimRouteForward(activeRoute.coords, truckPt);
       if (lineCoords.length >= 2) {
@@ -1150,8 +1165,8 @@
       const located = Boolean(targetPose && liveGame === selectedGame);
       followButton.disabled = !located;
       followButton.setAttribute('aria-pressed', String(located && following));
-      status.textContent = !detectedGame && !liveGame ? '游戏未连接'
-        : liveGame && liveGame !== selectedGame ? '当前地图与游戏不同' : '等待车辆位置';
+      status.textContent = !detectedGame && !liveGame ? tr('map.status_disconnected')
+        : liveGame && liveGame !== selectedGame ? tr('map.status_mismatch') : tr('map.status_waiting');
       status.hidden = !ready || located;
       if (!map) return;
       if (!located) {
@@ -1310,14 +1325,75 @@
       loadGame();
     }
 
-    function setTheme(nextTheme) {
-      if (!Object.hasOwn(themes, nextTheme) || nextTheme === themeName) return;
-      themeName = nextTheme;
-      try { localStorage.setItem(themeKey, themeName); } catch (_) {}
-      if (themeSelect && themeSelect.value !== themeName) themeSelect.value = themeName;
+    function applyResolvedTheme(nextResolved) {
+      if (!Object.hasOwn(themes, nextResolved) || nextResolved === themeName) return;
+      themeName = nextResolved;
       if (stage) stage.dataset.mapTheme = themeName;
       if (map && ready) {
         map.setStyle(mapStyle(selectedGame, themeName));
+      }
+    }
+
+    function evaluateAutoTheme(data, immediate = false) {
+      if (themePreference !== 'auto') return;
+      const live = data && (data.status === 'connected' || data.status === 'paused');
+      let wantNight = true;
+      if (live) {
+        const ind = data.indicators;
+        const lightsOn = Boolean(ind && (ind.beam_low || ind.beam_high));
+        const minutes = Number.isFinite(data.game_time_minutes) ? (data.game_time_minutes % 1440) : null;
+        const isNightClock = minutes !== null ? (minutes < 390 || minutes >= 1170) : false;
+        wantNight = lightsOn || isNightClock;
+      } else {
+        const hr = new Date().getHours();
+        wantNight = hr < 6 || hr >= 19;
+      }
+      const desired = wantNight ? 'simplay' : 'daylight';
+      if (desired === themeName) {
+        if (autoThemeTimer) {
+          clearTimeout(autoThemeTimer);
+          autoThemeTimer = null;
+          pendingAutoTheme = null;
+        }
+        return;
+      }
+      if (immediate) {
+        if (autoThemeTimer) {
+          clearTimeout(autoThemeTimer);
+          autoThemeTimer = null;
+        }
+        pendingAutoTheme = null;
+        applyResolvedTheme(desired);
+        return;
+      }
+      if (pendingAutoTheme === desired) return;
+      if (autoThemeTimer) clearTimeout(autoThemeTimer);
+      pendingAutoTheme = desired;
+      autoThemeTimer = setTimeout(() => {
+        autoThemeTimer = null;
+        const target = pendingAutoTheme;
+        pendingAutoTheme = null;
+        if (themePreference === 'auto' && target) applyResolvedTheme(target);
+      }, 1800);
+    }
+
+    let lastTelemetryForTheme = null;
+
+    function setTheme(nextTheme) {
+      if (nextTheme !== 'auto' && !Object.hasOwn(themes, nextTheme)) return;
+      if (nextTheme === themePreference) return;
+      themePreference = nextTheme;
+      try { localStorage.setItem(themeKey, themePreference); } catch (_) {}
+      if (themeSelect && themeSelect.value !== themePreference) themeSelect.value = themePreference;
+      if (autoThemeTimer) {
+        clearTimeout(autoThemeTimer);
+        autoThemeTimer = null;
+        pendingAutoTheme = null;
+      }
+      if (themePreference === 'auto') {
+        evaluateAutoTheme(lastTelemetryForTheme, true);
+      } else {
+        applyResolvedTheme(themePreference);
       }
     }
 
@@ -1516,6 +1592,30 @@
       setHomeInset,
       setTheme,
       setRoute,
+      destroy() {
+        visible = false;
+        pendingLoad = null;
+        clearCameraEase();
+        clearWheelZoom();
+        if (autoThemeTimer) {
+          clearTimeout(autoThemeTimer);
+          autoThemeTimer = null;
+          pendingAutoTheme = null;
+        }
+        pointerDownOnMap = false;
+        stopAnimation();
+        marker?.remove();
+        marker = null;
+        smoothPose = null;
+        camInitialized = false;
+        lastMapWidth = 0;
+        lastMapHeight = 0;
+        lastTrimKey = '';
+        map?.remove();
+        map = null;
+        ready = false;
+        tools.hidden = attribution.hidden = status.hidden = true;
+      },
       reload() {
         pendingLoad = null;
         clearCameraEase();
@@ -1541,6 +1641,7 @@
         }
       },
       update(data) {
+        lastTelemetryForTheme = data;
         const recognized = Object.hasOwn(games, data?.game) ? data.game : null;
         const processGame = Object.hasOwn(games, data?.running_game) ? data.running_game : null;
         const game = recognized && ['connected', 'paused'].includes(data.status) ? recognized : null;
@@ -1551,6 +1652,7 @@
         const firstFix = Boolean(usable && !targetPose);
         liveGame = game;
         detectedGame = recognized || processGame;
+        if (themePreference === 'auto') evaluateAutoTheme(data, Boolean(firstFix || newGame));
         if (Number.isFinite(data?.speed_kmh)) latestSpeed = data.speed_kmh;
         if (key !== positionKey) {
           positionKey = key;

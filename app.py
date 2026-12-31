@@ -22,9 +22,113 @@ FROZEN = getattr(sys, "frozen", False)
 LOG_DIR = _local_app_data() / "SimPlay" / "logs" if FROZEN else Path(__file__).resolve().parent
 LOG = LOG_DIR / "simplay.log"
 VOLUME_PREFERENCE = _local_app_data() / "SimPlay" / "restore-volume"
-VERSION_FALLBACK = "0.3.6.1"
+WINDOW_STATE_FILE = _local_app_data() / "SimPlay" / "window-state.json"
+VERSION_FALLBACK = "0.3.7.1"
 ES_CONTINUOUS = 0x80000000
 ES_DISPLAY_REQUIRED = 0x00000002
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+HWND_TOPMOST = ctypes.c_void_p(-1)
+HWND_NOTOPMOST = ctypes.c_void_p(-2)
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_ASYNCWINDOWPOS = 0x4000
+
+
+def _find_process_hwnd(title_prefix: str = "SimPlay") -> int:
+    """Locate this process's visible top-level Win32 HWND without touching WinForms cross-thread."""
+    user32 = ctypes.windll.user32
+    pid = os.getpid()
+    found = []
+    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        win_pid = ctypes.c_uint32(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
+        if win_pid.value != pid:
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if buf.value.startswith(title_prefix):
+                found.insert(0, int(hwnd))
+                return False
+        found.append(int(hwnd))
+        return True
+
+    try:
+        user32.EnumWindows(EnumWindowsProc(_cb), 0)
+    except Exception:
+        logging.debug("EnumWindows failed", exc_info=True)
+    return found[0] if found else 0
+
+
+def _apply_win32_topmost(hwnd: int, enabled: bool) -> bool:
+    """Thread-safe Win32 topmost toggle avoiding pywebview winforms cross-thread Form.TopMost crash."""
+    if not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.SetWindowPos.argtypes = (
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_uint,
+    )
+    user32.SetWindowPos.restype = ctypes.c_bool
+    insert_after = HWND_TOPMOST if enabled else HWND_NOTOPMOST
+    flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+    return bool(user32.SetWindowPos(ctypes.c_void_p(hwnd), insert_after, 0, 0, 0, 0, flags))
+
+
+def _load_window_state() -> dict:
+    try:
+        data = json.loads(WINDOW_STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+        return data
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_window_state(state: dict) -> None:
+    try:
+        WINDOW_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        WINDOW_STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except OSError:
+        logging.debug("Unable to save window state", exc_info=True)
+
+
+def _clamp_window_geometry(state: dict) -> dict:
+    width = int(state.get("width") or 1280)
+    height = int(state.get("height") or 760)
+    width = max(460, min(3840, width))
+    height = max(320, min(2160, height))
+    result = {
+        "width": width,
+        "height": height,
+        "on_top": bool(state.get("on_top", False)),
+    }
+    x = state.get("x")
+    y = state.get("y")
+    if isinstance(x, int) and isinstance(y, int):
+        try:
+            u32 = ctypes.windll.user32
+            vx = u32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+            vy = u32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+            vw = u32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+            vh = u32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+            if vw > 0 and vh > 0:
+                if vx - 80 <= x <= vx + vw - 120 and vy - 40 <= y <= vy + vh - 80:
+                    result["x"] = x
+                    result["y"] = y
+        except Exception:
+            pass
+    return result
 
 
 def request_display_awake(enabled: bool) -> bool:
@@ -35,7 +139,7 @@ def request_display_awake(enabled: bool) -> bool:
     return bool(set_state(flags))
 
 
-def show_window(webview, port, version, volume_changes):
+def show_window(webview, port, version, volume_changes, start_relay=False):
     def get_volume_restore():
         try:
             return VOLUME_PREFERENCE.read_text(encoding="ascii").strip() == "on"
@@ -60,10 +164,64 @@ def show_window(webview, port, version, volume_changes):
             # Windows associates the request with the thread that sets it.
             return display.submit(request_display_awake, enabled).result()
 
-        window = webview.create_window(
-            f"SimPlay {version}", f"http://127.0.0.1:{port}/?desktop", width=1280, height=760,
-            min_size=(760, 520), background_color="#101112",
+        saved_state = _load_window_state()
+        geom = _clamp_window_geometry(saved_state)
+        window_state = dict(geom)
+        cached_hwnd = {"value": 0}
+        window_title = f"SimPlay {version}"
+
+        create_kwargs = dict(
+            width=geom["width"], height=geom["height"],
+            min_size=(460, 320), background_color="#101112",
+            on_top=geom["on_top"],
         )
+        if "x" in geom and "y" in geom:
+            create_kwargs["x"] = geom["x"]
+            create_kwargs["y"] = geom["y"]
+
+        start_url = f"http://127.0.0.1:{port}/?desktop" + ("&relay=1" if start_relay else "")
+        window = webview.create_window(window_title, start_url, **create_kwargs)
+
+        def resolve_hwnd():
+            if cached_hwnd["value"] and ctypes.windll.user32.IsWindow(ctypes.c_void_p(cached_hwnd["value"])):
+                return cached_hwnd["value"]
+            hwnd = _find_process_hwnd(window_title)
+            if hwnd:
+                cached_hwnd["value"] = hwnd
+            return hwnd
+
+        def persist_geometry():
+            try:
+                w = int(getattr(window, "width", 0) or 0)
+                h = int(getattr(window, "height", 0) or 0)
+                if w >= 460 and h >= 320:
+                    window_state["width"] = w
+                    window_state["height"] = h
+                x = getattr(window, "x", None)
+                y = getattr(window, "y", None)
+                if isinstance(x, int) and isinstance(y, int) and x > -16000 and y > -16000:
+                    window_state["x"] = x
+                    window_state["y"] = y
+                _save_window_state(window_state)
+            except Exception:
+                logging.debug("Unable to persist window geometry", exc_info=True)
+
+        def get_always_on_top():
+            return bool(window_state.get("on_top", False))
+
+        def set_always_on_top(enabled):
+            if type(enabled) is not bool:
+                return False
+            try:
+                hwnd = resolve_hwnd()
+                if not hwnd or not _apply_win32_topmost(hwnd, enabled):
+                    return False
+                window_state["on_top"] = enabled
+                _save_window_state(window_state)
+                return True
+            except Exception:
+                logging.warning("Cannot toggle always-on-top", exc_info=True)
+                return False
 
         def pick_game_folder():
             try:
@@ -76,11 +234,19 @@ def show_window(webview, port, version, volume_changes):
                 logging.warning("Folder selection dialog failed", exc_info=True)
             return ""
 
-        window.expose(set_display_awake, get_volume_restore, set_volume_restore, pick_game_folder)
+        window.expose(
+            set_display_awake,
+            get_volume_restore,
+            set_volume_restore,
+            get_always_on_top,
+            set_always_on_top,
+            pick_game_folder,
+        )
 
         def confirm_close():
             confirmed = False
             try:
+                persist_geometry()
                 if not volume_changes.begin_exit():
                     confirmed = True
                     return True
@@ -103,6 +269,12 @@ def show_window(webview, port, version, volume_changes):
 
         window.events.before_load += clear_display_request
         window.events.closing += confirm_close
+        if hasattr(window.events, "shown"):
+            window.events.shown += lambda *_a: resolve_hwnd()
+        if hasattr(window.events, "resized"):
+            window.events.resized += lambda *_a: persist_geometry()
+        if hasattr(window.events, "moved"):
+            window.events.moved += lambda *_a: persist_geometry()
         try:
             webview.start(gui="edgechromium", private_mode=False,
                           icon=str(Path(__file__).resolve().parent / "static" / "brand" / "simplay.ico"),
@@ -111,14 +283,23 @@ def show_window(webview, port, version, volume_changes):
             clear_display_request()
 
 
-def run(demo=False):
-    import webview
+def run(demo=False, relay=False, headless=False):
     from local_service import HTTPS_PORT, LocalService
     from server import PORT, VERSION, app, sim, smtc
 
     if demo:
         sim.configure(enabled=True, scenario="full_drive")
 
+    if headless:
+        with LocalService(app, PORT, HTTPS_PORT) as service:
+            logging.info("SimPlay %s headless relay started (HTTP:%s HTTPS:%s)", VERSION, service.http_port, service.https_port)
+            try:
+                service.run()
+            except KeyboardInterrupt:
+                service.stop()
+        return
+
+    import webview
     with LocalService(app, PORT, HTTPS_PORT) as service:
         worker = threading.Thread(target=service.run, daemon=True)
         worker.start()
@@ -128,7 +309,7 @@ def run(demo=False):
                 time.sleep(0.05)
             if not service.started:
                 raise RuntimeError("SimPlay 本地服务启动失败。")
-            show_window(webview, service.http_port, VERSION, smtc.volume_changes)
+            show_window(webview, service.http_port, VERSION, smtc.volume_changes, start_relay=relay)
         finally:
             service.stop()
             worker.join(timeout=5)
@@ -199,7 +380,8 @@ def main():
         _configure_logging()
         if sys.argv[1:] == ["--service-self-test"]:
             return service_self_test()
-        run(demo="--demo" in sys.argv[1:])
+        args = set(sys.argv[1:])
+        run(demo="--demo" in args, relay="--relay" in args, headless="--headless" in args)
     except Exception as exc:
         logging.exception("SimPlay startup failed")
         if sys.argv[1:] == ["--service-self-test"]:

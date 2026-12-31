@@ -1,10 +1,12 @@
 """Serve the desktop HTTP UI and the phone HTTPS UI from one media service."""
 import asyncio
+import ctypes
 import ipaddress
 import logging
 import os
 import socket
 import subprocess
+import time
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -235,6 +237,70 @@ def listen(stack, host, preferred_port, used_ports=()):
 class HTTPSListener(uvicorn.Server):
     def capture_signals(self):
         return nullcontext()
+
+
+def _netsh_rule_exists(rule_name: str, port: int) -> bool:
+    if os.name != "nt" or not port:
+        return False
+    try:
+        result = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True, text=True, errors="replace", timeout=4,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0:
+            return False
+        text = result.stdout or ""
+        return str(port) in text
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def firewall_status(http_port: int | None, https_port: int | None) -> dict:
+    if os.name != "nt" or not http_port or not https_port:
+        return {
+            "supported": False,
+            "allowed": False,
+            "http_allowed": False,
+            "https_allowed": False,
+            "http_port": http_port,
+            "https_port": https_port,
+        }
+    http_ok = _netsh_rule_exists("SimPlay LAN HTTP", http_port)
+    https_ok = _netsh_rule_exists("SimPlay LAN HTTPS", https_port)
+    return {
+        "supported": True,
+        "allowed": http_ok and https_ok,
+        "http_allowed": http_ok,
+        "https_allowed": https_ok,
+        "http_port": http_port,
+        "https_port": https_port,
+    }
+
+
+def allow_firewall_ports(http_port: int, https_port: int) -> dict:
+    if os.name != "nt":
+        return {"ok": False, "error": "unsupported_os", **firewall_status(http_port, https_port)}
+    http_p = int(http_port)
+    https_p = int(https_port)
+    if not (1 <= http_p <= 65535 and 1 <= https_p <= 65535):
+        raise ValueError("Invalid port range")
+    commands = " & ".join([
+        'netsh advfirewall firewall delete rule name="SimPlay LAN HTTP" >nul 2>&1',
+        'netsh advfirewall firewall delete rule name="SimPlay LAN HTTPS" >nul 2>&1',
+        f'netsh advfirewall firewall add rule name="SimPlay LAN HTTP" dir=in action=allow protocol=TCP localport={http_p} profile=private,domain',
+        f'netsh advfirewall firewall add rule name="SimPlay LAN HTTPS" dir=in action=allow protocol=TCP localport={https_p} profile=private,domain',
+    ])
+    ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", f"/c {commands}", None, 0)
+    if ret <= 32:
+        return {"ok": False, "cancelled": True, **firewall_status(http_p, https_p)}
+    # Wait briefly for elevated netsh process to commit rules.
+    deadline = time.monotonic() + 6.0
+    status = firewall_status(http_p, https_p)
+    while not status["allowed"] and time.monotonic() < deadline:
+        time.sleep(0.35)
+        status = firewall_status(http_p, https_p)
+    return {"ok": status["allowed"], "cancelled": False, **status}
 
 
 class LocalService:

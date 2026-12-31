@@ -3,10 +3,13 @@
 __pycache__/
 *.py[cod]
 
-# Build outputs & packaged GitHub Release upload assets (upload release/* on GitHub Releases page)
+# Build outputs
 build/
 dist/
 release/
 
 # Logs
 simplay.log*
+
+# Offline map archives (~171 MB; download via release-files/Download-Offline-Maps.cmd)
+static/maps/*.pmtiles

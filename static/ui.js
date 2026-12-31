@@ -19,15 +19,20 @@
   const actionButtons = $$('[data-action]');
   const fluid = window.createCoverFluid($('.fluid'), (message) => { $('#engineStatus').textContent = message; });
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const isDesktopHost = ['127.0.0.1', 'localhost'].includes(location.hostname);
   let media = { status: 'starting' };
   let receivedAt = 0, dragging = null, dragPointer = null, activeCover = '';
   let socket = null, retry = null, toastTimer = null, splitTimer = null, commandId = 0;
-  let connected = false, address = '', currentView = '';
+  let connected = false, address = '', setupUrl = '', currentView = '', qrTarget = 'setup';
+  let relayActive = false, relayPollTimer = null, lastRelayData = null;
+  let progressTimer = null;
+  let lastFirewall = null;
   let seekPending = null, seekTimer = null;
   let volumeDrag = null, volumePending = null, volumeQueued = null;
   let volumeInFlight = null, volumeTimer = null, lastVolumeSend = -Infinity;
   let transitionToken = 0, activeAnimations = [], activeFlight = null;
   const pending = new Map();
+  const tr = (key, vars) => window.simplayI18n?.t(key, vars) ?? key;
   const renderTelemetry = window.createTelemetryDisplay(frame);
   const gameMap = window.createGameMap();
   let setupUI = null;
@@ -367,22 +372,31 @@
     fluid.mode(value);
   }
 
-  async function loadVolumeRestore() {
+  async function loadDesktopWindowPrefs() {
     const api = window.pywebview?.api;
-    if (!api?.get_volume_restore) return;
-    const button = $('#volumeRestore');
-    try {
-      button.setAttribute('aria-checked', String(await api.get_volume_restore()));
-      $('#volumeRestoreRow').hidden = false;
-    } catch (_) {
-      notify('无法读取退出时的音量设置');
+    if (!api) return;
+    if (api.get_volume_restore) {
+      const button = $('#volumeRestore');
+      try {
+        button.setAttribute('aria-checked', String(await api.get_volume_restore()));
+        $('#volumeRestoreRow').hidden = false;
+      } catch (_) {}
+    }
+    if (api.get_always_on_top) {
+      const onTopBtn = $('#alwaysOnTopToggle');
+      const onTopRow = $('#onTopRow');
+      try {
+        const active = Boolean(await api.get_always_on_top());
+        onTopBtn?.setAttribute('aria-checked', String(active));
+        if (onTopRow) onTopRow.hidden = false;
+      } catch (_) {}
     }
   }
 
   function setConnection(online) {
     connected = online;
     connection.dataset.status = online ? 'online' : 'offline';
-    connection.title = online ? '本地服务已连接' : '本地服务未连接';
+    connection.title = online ? tr('conn.online') : tr('conn.offline');
   }
 
   function cover(src, live) {
@@ -438,8 +452,8 @@
     const available = (connected || preview) && Number.isFinite(media.volume);
     const browserSource = ['Chrome', 'Edge', 'Firefox'].includes(media.source);
     volume.disabled = !available;
-    volume.title = available ? media.source + ' 音量'
-      : browserSource ? '暂不支持单独调节浏览器音量' : '未找到当前播放器的音频会话';
+    volume.title = available ? media.source + ' ' + tr('music.app_volume')
+      : browserSource ? tr('music.vol_browser_unsupported') : tr('music.vol_no_session');
     const desired = volumeQueued || volumePending;
     const current = desired?.track === media.track_key ? desired?.value ?? media.volume : media.volume;
     volume.value = available ? Math.round(current * 100) : 0;
@@ -483,8 +497,13 @@
   function render() {
     const live = media.status === 'media';
     panels.music.dataset.playback = live && !media.playing ? 'paused' : 'playing';
-    const messages = { idle: '暂无播放', unavailable: 'Windows 媒体暂不可用', starting: '正在连接', offline: '服务已断开' };
-    const title = live ? media.title : messages[media.status] || '暂无播放';
+    const messages = {
+      idle: tr('music.idle'),
+      unavailable: tr('music.unavailable'),
+      starting: tr('music.starting'),
+      offline: tr('music.offline'),
+    };
+    const title = live ? media.title : messages[media.status] || tr('music.idle');
     for (const el of $$('.song-title')) { el.textContent = title; el.title = title; }
     for (const el of $$('.song-artist')) {
       const subtitle = live ? media.artist : '';
@@ -497,14 +516,14 @@
     const repeat = $('[data-action="repeat"]');
     shuffle.setAttribute('aria-pressed', media.shuffle === true);
     repeat.setAttribute('aria-pressed', ['list', 'track'].includes(media.repeat));
-    repeat.title = ({ list: '列表循环', track: '单曲循环' })[media.repeat] || '循环关闭';
+    repeat.title = ({ list: tr('music.repeat_list'), track: tr('music.repeat_track') })[media.repeat] || tr('music.repeat_off');
     repeat.setAttribute('aria-label', repeat.title);
     icon(repeat, media.repeat === 'track' ? 'Repeat1' : 'Repeat');
     for (const button of actionButtons) {
       const action = button.dataset.action;
       button.disabled = (!connected && !preview) || !media.controls?.[action];
       if (action === 'toggle_play') {
-        button.title = media.playing ? '暂停' : '播放';
+        button.title = media.playing ? tr('music.pause') : tr('music.play');
         button.setAttribute('aria-label', button.title);
         icon(button, media.playing ? 'Pause' : 'Play');
       }
@@ -516,6 +535,22 @@
     cover(live ? media.cover || '' : '', live);
     renderProgress();
     renderVolume();
+    syncProgressTimer();
+  }
+
+  function syncProgressTimer() {
+    const shouldTick = !relayActive && !document.hidden && media.status === 'media' && media.playing;
+    if (shouldTick && progressTimer === null) {
+      progressTimer = setInterval(() => {
+        if (!relayActive && !document.hidden && media.status === 'media' && media.playing && !dragging
+            && (currentView === 'music' || currentView === 'home' || currentView === 'map')) {
+          renderProgress();
+        }
+      }, 150);
+    } else if (!shouldTick && progressTimer !== null) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+    }
   }
 
   function updateMedia(next) {
@@ -566,7 +601,7 @@
       if (seekPending?.id === id) {
         clearSeekPending();
       }
-      notify('播放器响应超时');
+      notify(tr('toast.timeout'));
       renderProgress();
     }, 4500);
     pending.set(id, timer);
@@ -631,7 +666,7 @@
             }, 1500);
           }
         }
-        if (!payload.ok) notify('播放器未执行此操作');
+        if (!payload.ok) notify(tr('toast.cmd_failed'));
       }
     };
     socket.onclose = () => {
@@ -641,6 +676,8 @@
       volumeTimer = volumeInFlight = volumeQueued = volumePending = null;
       clearSeekPending();
       setConnection(false);
+      socket = null;
+      if (relayActive) return;
       updateMedia({ status: 'offline' });
       renderTelemetry({ status: 'offline' });
       gameMap.setRoute?.(null);
@@ -649,20 +686,175 @@
     };
   }
 
+  function renderLanQr() {
+    const panel = $('#lanQrPanel');
+    const canvas = $('#lanQrCanvas');
+    const hint = $('#lanQrHint');
+    const urlEl = $('#lanQrUrl');
+    const url = qrTarget === 'direct' ? (address || setupUrl) : (setupUrl || address);
+    const hintText = qrTarget === 'direct' ? tr('settings.lan_qr_hint_direct') : tr('settings.lan_qr_hint_setup');
+    if (panel && !panel.hidden) {
+      for (const btn of $$('[data-qr-target]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.qrTarget === qrTarget));
+      }
+      if (hint) hint.textContent = hintText;
+      if (urlEl) urlEl.textContent = url || '';
+      if (url && canvas) window.renderSimplayQR?.(canvas, url);
+    }
+    const relayOverlay = $('#relayOverlay');
+    if (relayOverlay && !relayOverlay.hidden) {
+      for (const btn of $$('[data-relay-qr]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.relayQr === qrTarget));
+      }
+      const rHint = $('#relayQrHint');
+      const rUrl = $('#relayQrUrl');
+      const rCanvas = $('#relayQrCanvas');
+      if (rHint) rHint.textContent = hintText;
+      if (rUrl) rUrl.textContent = url || '';
+      if (url && rCanvas) window.renderSimplayQR?.(rCanvas, url);
+    }
+  }
+
+  function renderFirewall(data) {
+    lastFirewall = data;
+    const allowed = Boolean(data?.allowed);
+    const show = Boolean(data?.desktop && data?.supported);
+    const text = allowed
+      ? tr('settings.fw_allowed', { http: data.http_port, https: data.https_port })
+      : tr('settings.fw_blocked');
+    for (const [rowId, iconId, textId, btnId] of [
+      ['#firewallRow', '#firewallIcon', '#firewallStatus', '#allowFirewallBtn'],
+      ['#relayFirewallRow', '#relayFirewallIcon', '#relayFirewallText', '#relayFirewallBtn'],
+    ]) {
+      const row = $(rowId);
+      const iconEl = $(iconId);
+      const textEl = $(textId);
+      const btn = $(btnId);
+      if (!row || !textEl || !btn) continue;
+      if (!show) {
+        row.hidden = true;
+        continue;
+      }
+      row.hidden = false;
+      row.dataset.state = allowed ? 'allowed' : 'blocked';
+      icon(iconEl, allowed ? 'ShieldCheck' : 'ShieldAlert');
+      textEl.textContent = text;
+      btn.hidden = allowed;
+      btn.textContent = tr('settings.fw_allow_btn');
+    }
+  }
+
+  function renderRelayStatus(data) {
+    lastRelayData = data;
+    const devVal = $('#relayDevicesValue');
+    const devIps = $('#relayDevicesIps');
+    const gameVal = $('#relayGameValue');
+    const gameSub = $('#relayGameSub');
+    if (!devVal || !gameVal) return;
+    const count = Number(data?.external_clients) || 0;
+    devVal.textContent = count > 0 ? tr('relay.devices_count', { count }) : tr('relay.devices_none');
+    if (devIps) devIps.textContent = Array.isArray(data?.external_ips) && data.external_ips.length
+      ? data.external_ips.join(' · ') : '';
+    const gStatus = data?.game_status || 'disconnected';
+    const gName = data?.game === 'ets2' ? tr('game.ets2') : data?.game === 'ats' ? tr('game.ats') : tr('game.both');
+    if (gStatus === 'connected' || gStatus === 'paused') {
+      gameVal.textContent = gName
+        + (data?.simulated ? ' · ' + tr('card.simulated') : '')
+        + (gStatus === 'paused' ? ' · ' + tr('card.paused') : '');
+      if (gameSub) gameSub.textContent = tr('conn.online');
+    } else {
+      gameVal.textContent = gStatus === 'waiting' ? tr('card.empty_waiting') : tr('card.empty_disconnected');
+      if (gameSub) gameSub.textContent = gName;
+    }
+  }
+
+  async function pollRelayStatus() {
+    if (!relayActive || document.hidden) return;
+    try {
+      const res = await fetch('/api/relay/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      renderRelayStatus(await res.json());
+    } catch (_) {}
+  }
+
+  async function fetchServerInfo() {
+    const reply = await fetch('/api/info', { cache: 'no-store' });
+    if (!reply.ok) throw new Error('Unavailable');
+    const info = await reply.json();
+    address = info.lan_url || '';
+    setupUrl = info.setup_url || '';
+    $('#version').textContent = info.version;
+    $('#lanRow').hidden = !address;
+    $('#lanAddress').textContent = address;
+    $('#mobileSetupLink').href = location.protocol === 'https:' ? setupUrl || '/setup' : '/setup';
+    renderLanQr();
+    return info;
+  }
+
+  async function enterRelayMode({ silent = false, initial = false } = {}) {
+    if (!isDesktopHost) return;
+    relayActive = true;
+    clearTimeout(retry);
+    retry = null;
+    if (socket) {
+      try { socket.close(); } catch (_) {}
+      socket = null;
+    }
+    syncProgressTimer();
+    cancelActiveTransition();
+    gameMap.destroy?.();
+    fluid.destroy?.();
+    frame.hidden = true;
+    const overlay = $('#relayOverlay');
+    if (overlay) overlay.hidden = false;
+    if (initial || !address) {
+      try { await fetchServerInfo(); } catch (_) {}
+      loadFirewallStatus();
+    }
+    renderLanQr();
+    if (lastFirewall) renderFirewall(lastFirewall);
+    pollRelayStatus();
+    if (relayPollTimer === null) {
+      relayPollTimer = setInterval(pollRelayStatus, 2200);
+    }
+    if (!silent) notify(tr('toast.relay_on'));
+  }
+
+  function exitRelayMode() {
+    if (!relayActive) return;
+    relayActive = false;
+    if (relayPollTimer !== null) {
+      clearInterval(relayPollTimer);
+      relayPollTimer = null;
+    }
+    const overlay = $('#relayOverlay');
+    if (overlay) overlay.hidden = true;
+    frame.hidden = false;
+    currentView = '';
+    view('home');
+    render();
+    connect();
+    notify(tr('toast.relay_off'));
+  }
+
+  async function loadFirewallStatus() {
+    try {
+      const res = await fetch('/api/network/firewall', { cache: 'no-store' });
+      if (!res.ok) return;
+      renderFirewall(await res.json());
+    } catch (_) {}
+  }
+
   async function connect() {
+    if (relayActive) return;
     clearTimeout(retry);
     try {
-      const reply = await fetch('/api/info', { cache: 'no-store' });
-      if (!reply.ok) throw new Error('Unavailable');
-      const info = await reply.json();
-      address = info.lan_url || '';
-      $('#version').textContent = info.version;
-      $('#lanRow').hidden = !address;
-      $('#lanAddress').textContent = address;
-      $('#mobileSetupLink').href = location.protocol === 'https:' ? info.setup_url || '/setup' : '/setup';
+      await fetchServerInfo();
+      if (relayActive) return;
       setupSocket();
       setupUI?.check();
       loadSimStatus();
+      loadFirewallStatus();
     } catch (_) {
       setConnection(false);
       updateMedia({ status: 'offline' });
@@ -678,7 +870,7 @@
     try {
       if (!navigator.clipboard) throw new Error();
       await navigator.clipboard.writeText(address);
-      notify('已复制地址');
+      notify(tr('toast.copied'));
     } catch (_) {
       const field = document.createElement('textarea');
       field.className = 'clipboard-field';
@@ -689,7 +881,7 @@
       let copied = false;
       try { copied = document.execCommand('copy'); } catch (_) {}
       field.remove();
-      notify(copied ? '已复制地址' : '未能复制副屏地址');
+      notify(copied ? tr('toast.copied') : tr('toast.copy_failed'));
     }
   }
 
@@ -830,8 +1022,8 @@
     if (data.scenario) simScenario.value = data.scenario;
     if (simModeStatus) {
       simModeStatus.textContent = enabled
-        ? '模拟驾驶运行中 · 切回首页、地图或音乐界面即可实时预览效果'
-        : '沿真实柏林道路模拟行车、GPS 路线、红绿灯倒计时与音乐悬浮导航';
+        ? tr('settings.sim_desc_on')
+        : tr('settings.sim_desc_off');
     }
   }
 
@@ -858,7 +1050,7 @@
       renderSimControls(data);
       if (message) notify(message);
     } catch (_) {
-      notify('切换模拟驾驶模式失败');
+      notify(tr('toast.sim_failed'));
     } finally {
       simBusy = false;
       simModeToggle.disabled = simScenario.disabled = false;
@@ -869,16 +1061,136 @@
     const next = simModeToggle.getAttribute('aria-checked') !== 'true';
     updateSimMode(
       { enabled: next, scenario: simScenario?.value || 'full_drive' },
-      next ? '已开启模拟驾驶测试' : '已关闭模拟驾驶，恢复真实游戏数据',
+      next ? tr('toast.sim_on') : tr('toast.sim_off'),
     );
   });
   simScenario?.addEventListener('change', () => {
     const enabled = simModeToggle?.getAttribute('aria-checked') === 'true';
     updateSimMode(
       { scenario: simScenario.value },
-      enabled ? '已切换模拟场景' : '',
+      enabled ? tr('toast.sim_switched') : '',
     );
   });
+
+  const langSelect = $('#langSelect');
+  const unitsSelect = $('#unitsSelect');
+  const speedAlertToggle = $('#speedAlertToggle');
+  const alwaysOnTopToggle = $('#alwaysOnTopToggle');
+  const toggleQrBtn = $('#toggleQr');
+  const lanQrPanel = $('#lanQrPanel');
+  const allowFirewallBtn = $('#allowFirewallBtn');
+  const relayModeRow = $('#relayModeRow');
+  const relayAutoRow = $('#relayAutoRow');
+  const enterRelayBtn = $('#enterRelayBtn');
+  const exitRelayBtn = $('#exitRelayBtn');
+  const relayAutoToggle = $('#relayAutoToggle');
+  const relayCopyBtn = $('#relayCopyBtn');
+  const relayFirewallBtn = $('#relayFirewallBtn');
+
+  if (isDesktopHost && !preview) {
+    if (relayModeRow) relayModeRow.hidden = false;
+    if (relayAutoRow) relayAutoRow.hidden = false;
+  }
+  if (relayAutoToggle) {
+    let autoRelay = false;
+    try { autoRelay = localStorage.getItem('simplay_relay_autostart') === 'on'; } catch (_) {}
+    relayAutoToggle.setAttribute('aria-checked', String(autoRelay));
+    relayAutoToggle.addEventListener('click', () => {
+      autoRelay = !autoRelay;
+      try { localStorage.setItem('simplay_relay_autostart', autoRelay ? 'on' : 'off'); } catch (_) {}
+      relayAutoToggle.setAttribute('aria-checked', String(autoRelay));
+    });
+  }
+  enterRelayBtn?.addEventListener('click', () => enterRelayMode());
+  exitRelayBtn?.addEventListener('click', () => exitRelayMode());
+  relayCopyBtn?.addEventListener('click', copyAddress);
+  for (const tab of $$('[data-relay-qr]')) {
+    tab.addEventListener('click', () => {
+      qrTarget = tab.dataset.relayQr;
+      renderLanQr();
+    });
+  }
+
+  async function requestAllowFirewall(triggerBtn) {
+    if (!triggerBtn) return;
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = tr('settings.fw_allowing');
+    try {
+      const res = await fetch('/api/network/firewall/allow', { method: 'POST' });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      renderFirewall(data);
+      if (data.ok) notify(tr('toast.fw_ok'));
+      else if (data.cancelled) notify(tr('toast.fw_cancelled'));
+      else notify(tr('toast.fw_failed'));
+    } catch (_) {
+      notify(tr('toast.fw_failed'));
+    } finally {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = tr('settings.fw_allow_btn');
+    }
+  }
+
+  if (langSelect && window.simplayI18n) {
+    langSelect.value = window.simplayI18n.getLang();
+    langSelect.addEventListener('change', () => window.simplayI18n.setLang(langSelect.value));
+  }
+  if (unitsSelect && window.simplayI18n) {
+    unitsSelect.value = window.simplayI18n.getUnits();
+    unitsSelect.addEventListener('change', () => window.simplayI18n.setUnits(unitsSelect.value));
+  }
+  if (speedAlertToggle) {
+    let speedAlertOn = true;
+    try { speedAlertOn = localStorage.getItem('simplay_speed_alert') !== 'off'; } catch (_) {}
+    speedAlertToggle.setAttribute('aria-checked', String(speedAlertOn));
+    speedAlertToggle.addEventListener('click', () => {
+      speedAlertOn = !speedAlertOn;
+      try { localStorage.setItem('simplay_speed_alert', speedAlertOn ? 'on' : 'off'); } catch (_) {}
+      speedAlertToggle.setAttribute('aria-checked', String(speedAlertOn));
+      window.dispatchEvent(new CustomEvent('simplay:speed-alert-change', { detail: speedAlertOn }));
+    });
+  }
+  toggleQrBtn?.addEventListener('click', () => {
+    if (!lanQrPanel) return;
+    const nextOpen = lanQrPanel.hidden;
+    lanQrPanel.hidden = !nextOpen;
+    toggleQrBtn.setAttribute('aria-expanded', String(nextOpen));
+    if (nextOpen) renderLanQr();
+  });
+  for (const tab of $$('[data-qr-target]')) {
+    tab.addEventListener('click', () => {
+      qrTarget = tab.dataset.qrTarget;
+      renderLanQr();
+    });
+  }
+  allowFirewallBtn?.addEventListener('click', () => requestAllowFirewall(allowFirewallBtn));
+  relayFirewallBtn?.addEventListener('click', () => requestAllowFirewall(relayFirewallBtn));
+  alwaysOnTopToggle?.addEventListener('click', async () => {
+    const next = alwaysOnTopToggle.getAttribute('aria-checked') !== 'true';
+    alwaysOnTopToggle.disabled = true;
+    try {
+      if (!await window.pywebview?.api?.set_always_on_top?.(next)) throw new Error();
+      alwaysOnTopToggle.setAttribute('aria-checked', String(next));
+      notify(next ? tr('toast.ontop_on') : tr('toast.ontop_off'));
+    } catch (_) {
+      notify(tr('toast.ontop_failed'));
+    } finally {
+      alwaysOnTopToggle.disabled = false;
+    }
+  });
+
+  window.addEventListener('simplay:lang-change', () => {
+    setConnection(connected);
+    render();
+    renderLanQr();
+    if (lastFirewall) renderFirewall(lastFirewall);
+    if (lastRelayData) renderRelayStatus(lastRelayData);
+    if (simModeStatus && simModeToggle) {
+      const enabled = simModeToggle.getAttribute('aria-checked') === 'true';
+      simModeStatus.textContent = enabled ? tr('settings.sim_desc_on') : tr('settings.sim_desc_off');
+    }
+  });
+  window.simplayI18n?.applyDom();
 
   const restoreVolume = $('#volumeRestore');
   restoreVolume.addEventListener('click', async () => {
@@ -893,14 +1205,14 @@
       restoreVolume.disabled = false;
     }
   });
-  window.addEventListener('pywebviewready', loadVolumeRestore);
-  loadVolumeRestore();
+  window.addEventListener('pywebviewready', loadDesktopWindowPrefs);
+  loadDesktopWindowPrefs();
+  document.addEventListener('visibilitychange', () => {
+    syncProgressTimer();
+    if (relayActive && !document.hidden) pollRelayStatus();
+  });
   clock();
-  setInterval(clock, 1000);
-  setInterval(() => {
-    if (!document.hidden && media.status === 'media' && media.playing && !dragging
-        && (currentView === 'music' || currentView === 'home' || currentView === 'map')) renderProgress();
-  }, 125);
+  setInterval(() => { if (!relayActive && !document.hidden) clock(); }, 1000);
   if (preview) {
     view(location.hash === '#home' ? 'home' : 'music');
     const artwork = document.createElement('script');
@@ -913,9 +1225,20 @@
     });
     document.head.append(artwork);
   } else {
-    $('#engineStatus').textContent = '等待封面';
-    view('home');
-    render();
-    connect();
+    let startInRelay = false;
+    try {
+      startInRelay = isDesktopHost && (
+        new URLSearchParams(location.search).has('relay') ||
+        localStorage.getItem('simplay_relay_autostart') === 'on'
+      );
+    } catch (_) {}
+    if (startInRelay) {
+      enterRelayMode({ silent: true, initial: true });
+    } else {
+      $('#engineStatus').textContent = '等待封面';
+      view('home');
+      render();
+      connect();
+    }
   }
 })();

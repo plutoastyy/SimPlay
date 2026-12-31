@@ -93,6 +93,7 @@ class SMTCController:
         self.on_cover_ready = on_cover_ready
         self.anchor = None
         self.volume_changes = VolumeChanges()
+        self._vol_cache = (None, None, -math.inf)  # (source_id, value, cached_at)
 
     async def session(self):
         if self.manager is None:
@@ -224,7 +225,13 @@ class SMTCController:
             position = self.position(key, max(0.0, seconds(timeline.position) - start), playing, rate, duration)
             self.prepare_cover(key, props)
             source_id = session.source_app_user_model_id
-            volume = await asyncio.to_thread(app_volume, source_id)
+            now_mono = time.monotonic()
+            cached_src, cached_vol, cached_at = self._vol_cache
+            if cached_src == source_id and (now_mono - cached_at) < 3.0:
+                volume = cached_vol
+            else:
+                volume = await asyncio.to_thread(app_volume, source_id)
+                self._vol_cache = (source_id, volume, now_mono)
             return {
                 "status": "media", "track_key": key, "title": props.title or "未知曲目",
                 "artist": props.artist or "", "album": props.album_title or "",
@@ -255,7 +262,10 @@ class SMTCController:
             if action == "volume":
                 if type(value) not in (int, float) or not 0 <= value <= 1:
                     return False
-                return await asyncio.to_thread(self.volume_changes.set, session.source_app_user_model_id, value)
+                ok = await asyncio.to_thread(self.volume_changes.set, session.source_app_user_model_id, value)
+                if ok:
+                    self._vol_cache = (session.source_app_user_model_id, float(value), time.monotonic())
+                return ok
             playback = session.get_playback_info()
             playing = playback.playback_status == PlaybackStatus.PLAYING
             timeline = session.get_timeline_properties()

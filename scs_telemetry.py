@@ -48,11 +48,14 @@ PAUSED = 4
 TIMESTAMPS = 8
 REVISION = 40
 GAME = 52
+GAME_TIME = 64
+RETARDER_BRAKE = 108
 REST_STOP = 500
 DASHBOARD_GEAR = 508
 FUEL_CAPACITY = 704
 CARGO_MASS = 748
 SPEED = 948
+ENGINE_RPM = 952
 CRUISE_SPEED = 988
 FUEL = 1000
 FUEL_RANGE = 1008
@@ -62,8 +65,23 @@ ROUTE_DISTANCE = 1060
 ROUTE_TIME = 1064
 SPEED_LIMIT = 1068
 CARGO_DAMAGE = 1468
+PARK_BRAKE = 1566
+MOTOR_BRAKE = 1567
+AIR_PRESSURE_WARNING = 1568
+AIR_PRESSURE_EMERGENCY = 1569
+FUEL_WARNING = 1570
+WIPERS = 1577
+BLINKER_LEFT_ACTIVE = 1578
+BLINKER_RIGHT_ACTIVE = 1579
+BLINKER_LEFT_ON = 1580
+BLINKER_RIGHT_ON = 1581
+LIGHTS_PARKING = 1582
+LIGHTS_BEAM_LOW = 1583
+LIGHTS_BEAM_HIGH = 1584
+LIGHTS_BEACON = 1585
+LIGHTS_HAZARD = 1588
+CRUISE_ACTIVE = 1589
 TRUCK_POSITION = 2200
-CRUISE_ACTIVE = 1541
 TRUCK_ID = 2428
 CARGO = 2620
 DESTINATION = 2748
@@ -140,6 +158,15 @@ def read_mapping(name=MAPPING_NAME, size=SNAPSHOT_SIZE):
         if not address:
             return None
         try:
+            # Fast single-copy tear guard for SCSTelemetry: verify 24B timestamp header before/after copy.
+            if name == MAPPING_NAME and size >= 32:
+                for _ in range(3):
+                    ts_before = ctypes.string_at(address + TIMESTAMPS, 24)
+                    snapshot = ctypes.string_at(address, size)
+                    ts_after = ctypes.string_at(address + TIMESTAMPS, 24)
+                    if ts_before == ts_after:
+                        return snapshot
+                return b""
             snapshot = ctypes.string_at(address, size)
             for _ in range(3):
                 current = ctypes.string_at(address, size)
@@ -655,11 +682,31 @@ def decode(data):
         return {"status": "waiting", "game": game}, None
     gear, = struct.unpack_from("<i", data, DASHBOARD_GEAR)
     rest, = struct.unpack_from("<i", data, REST_STOP)
+    game_time, = struct.unpack_from("<I", data, GAME_TIME)
+    retarder, = struct.unpack_from("<I", data, RETARDER_BRAKE)
+    rpm = nonnegative(data, ENGINE_RPM)
     on_job = data[ON_JOB] == 1
     fuel = nonnegative(data, FUEL)
     capacity = nonnegative(data, FUEL_CAPACITY)
     cruise = nonnegative(data, CRUISE_SPEED)
     limit = nonnegative(data, SPEED_LIMIT)
+    indicators = {
+        "blinker_left": data[BLINKER_LEFT_ON] == 1,
+        "blinker_right": data[BLINKER_RIGHT_ON] == 1,
+        "blinker_left_active": data[BLINKER_LEFT_ACTIVE] == 1,
+        "blinker_right_active": data[BLINKER_RIGHT_ACTIVE] == 1,
+        "hazard": data[LIGHTS_HAZARD] == 1,
+        "parking_lights": data[LIGHTS_PARKING] == 1,
+        "beam_low": data[LIGHTS_BEAM_LOW] == 1,
+        "beam_high": data[LIGHTS_BEAM_HIGH] == 1,
+        "beacon": data[LIGHTS_BEACON] == 1,
+        "park_brake": data[PARK_BRAKE] == 1,
+        "motor_brake": data[MOTOR_BRAKE] == 1,
+        "retarder": int(retarder) if retarder < 20 else 0,
+        "air_warning": data[AIR_PRESSURE_WARNING] == 1 or data[AIR_PRESSURE_EMERGENCY] == 1,
+        "fuel_warning": data[FUEL_WARNING] == 1,
+        "wipers": data[WIPERS] == 1,
+    }
     x, y, z, heading = struct.unpack_from("<4d", data, TRUCK_POSITION)
     position = {
         "x": round(x, 2),
@@ -690,12 +737,15 @@ def decode(data):
     return {
         "status": "paused" if data[PAUSED] == 1 else "connected",
         "game": game,
+        "game_time_minutes": int(game_time) if game_time > 0 else None,
         "speed_kmh": round(abs(speed) * 3.6, 1),
+        "rpm": round(rpm) if rpm is not None else None,
         "position": position,
-        "cruise_active": data[CRUISE_ACTIVE] == 1 and bool(cruise),
+        "cruise_active": (data[CRUISE_ACTIVE] == 1 or bool(cruise)) and bool(cruise),
         "cruise_kmh": round(cruise * 3.6, 1) if cruise is not None else None,
         "limit_kmh": round(limit * 3.6, 1) if limit else None,
         "gear": gear,
+        "indicators": indicators,
         "fuel_l": round(fuel, 1) if capacity and fuel is not None else None,
         "fuel_capacity_l": round(capacity, 1) if capacity else None,
         "fuel_range_km": round(fuel_range, 1) if fuel_range is not None else None,

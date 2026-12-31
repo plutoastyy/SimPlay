@@ -43,6 +43,7 @@ SCENARIOS = {
     "full_drive": "综合路线试驾（导航+红绿灯+转向）",
     "signal_stop": "路口红绿灯 + 右转倒计时",
     "highway_cruise": "高速巡航（无红绿灯）",
+    "night_drive": "夜间高速（自动暗夜+超速预警）",
     "free_roam": "无导航自由驾驶",
 }
 
@@ -162,7 +163,7 @@ class SimDriver:
             # Positioned right before the real Berlin bend (~72m to turn, ~18m before red light!)
             self._dist_m = 418.0
             self._speed_mps = 0.0
-        elif self.scenario == "highway_cruise":
+        elif self.scenario in ("highway_cruise", "night_drive"):
             self._dist_m = 60.0
             self._speed_mps = 22.2  # 80 km/h
         else:
@@ -171,7 +172,7 @@ class SimDriver:
         self._sync_route_payload()
 
     def _active_route_points(self):
-        if self.scenario == "highway_cruise":
+        if self.scenario in ("highway_cruise", "night_drive"):
             return BERLIN_HIGHWAY_ROUTE, self._hwy_cum, "Berlin Ring · Autobahn", 80.0
         if self.scenario == "free_roam":
             return BERLIN_CITY_ROUTE, self._city_cum, "", 50.0
@@ -199,7 +200,7 @@ class SimDriver:
 
     def _build_semaphore_buffer(self, pts, cum, elapsed):
         buf = bytearray(SEMAPHORE_SIZE)
-        if self.scenario == "highway_cruise":
+        if self.scenario in ("highway_cruise", "night_drive"):
             # Place a decoy signal on an overpass (y+12m) and off-route side road to verify zero false alarms!
             sx, sz, _h, tx, tz = _sample_route(pts, cum, min(cum[-1] - 50.0, self._dist_m + 60.0))
             qw, qx, qy, qz = _quat_from_forward_xz(tx, tz)
@@ -247,7 +248,12 @@ class SimDriver:
             self._dist_m = 418.0
             self._speed_mps = 0.0
         else:
-            target_mps = (limit_kmh / 3.6) * (0.97 if self.scenario == "highway_cruise" else 0.92)
+            if self.scenario == "night_drive":
+                # Gently pulse between 78 and 89 km/h so speeding alert & cruise behavior can be previewed live.
+                wave = 83.5 + 5.5 * math.sin(elapsed * 0.45)
+                target_mps = wave / 3.6
+            else:
+                target_mps = (limit_kmh / 3.6) * (0.97 if self.scenario == "highway_cruise" else 0.92)
             # In full_drive, smoothly brake for red light at 435m or closed gate at 1040m!
             if self.scenario == "full_drive":
                 s1_state, _ = _light_phase(elapsed, offset_s=1.0)
@@ -294,7 +300,32 @@ class SimDriver:
 
         speed_kmh = round(self._speed_mps * 3.6, 1)
         gear = 0 if speed_kmh < 1.0 else min(12, max(1, int(speed_kmh // 7) + 1))
+        rpm = round(620 + (speed_kmh % 12) * 58 + min(850, speed_kmh * 8.5)) if speed_kmh >= 1.0 else 600
         cruise_on = self.scenario == "highway_cruise" and speed_kmh > 60.0
+        is_night = self.scenario == "night_drive"
+        # Base game time: Wed 14:20 daytime vs Wed 22:15 nighttime, advancing gently (~1 in-game min per 3s)
+        base_game_min = (2 * 1440 + 22 * 60 + 15) if is_night else (2 * 1440 + 14 * 60 + 20)
+        game_time_minutes = base_game_min + int(elapsed // 3)
+        flash_on = int(elapsed * 2.2) % 2 == 0
+        approaching_right = bool(nav_turn and nav_turn.get("maneuver") in ("right", "slight_right") and (nav_turn.get("dist_m") or 999) <= 130)
+        approaching_left = bool(nav_turn and nav_turn.get("maneuver") in ("left", "slight_left") and (nav_turn.get("dist_m") or 999) <= 130)
+        indicators = {
+            "blinker_left": approaching_left and flash_on,
+            "blinker_right": approaching_right and flash_on,
+            "blinker_left_active": approaching_left,
+            "blinker_right_active": approaching_right,
+            "hazard": False,
+            "parking_lights": is_night,
+            "beam_low": is_night,
+            "beam_high": is_night and (int(elapsed // 10) % 2 == 1),
+            "beacon": False,
+            "park_brake": self.scenario == "signal_stop",
+            "motor_brake": False,
+            "retarder": 1 if (self.scenario == "highway_cruise" and int(elapsed // 12) % 3 == 1) else 0,
+            "air_warning": False,
+            "fuel_warning": False,
+            "wipers": False,
+        }
 
         job = {
             "cargo": "精密机械（模拟测试）",
@@ -312,12 +343,15 @@ class SimDriver:
             "status": "connected",
             "game": "ets2",
             "simulated": True,
+            "game_time_minutes": game_time_minutes,
             "speed_kmh": speed_kmh,
+            "rpm": rpm,
             "position": position,
             "cruise_active": cruise_on,
             "cruise_kmh": limit_kmh if cruise_on else None,
             "limit_kmh": limit_kmh,
             "gear": gear,
+            "indicators": indicators,
             "fuel_l": round(self._fuel_l, 1),
             "fuel_capacity_l": 600.0,
             "fuel_range_km": round(self._fuel_l * 2.4, 1),

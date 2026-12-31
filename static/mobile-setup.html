@@ -14,8 +14,14 @@
     ol{padding-inline-start:1.3rem}
     a{color:#fff;overflow-wrap:anywhere}
     .action{display:inline-block;padding:.45rem .8rem;border-radius:.4rem;background:#eee;color:#141414;font-weight:600;text-decoration:none}
+    .qr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1rem;margin-top:.75rem}
+    .qr-card{display:grid;justify-items:center;gap:.5rem;padding:.85rem;border-radius:.65rem;background:#141615;border:1px solid #2e3431;text-align:center}
+    .qr-box{width:144px;height:144px;border-radius:.5rem;overflow:hidden}
+    .qr-box svg{width:100%;height:100%;display:block}
+    .qr-card small{color:#b0b4b7;font-size:.82rem}
     #fingerprint{font: .85rem ui-monospace,monospace;overflow-wrap:anywhere}
   </style>
+  <script defer src="/qr.js"></script>
   <script defer src="/mobile-setup.js"></script>
 </head>
 <body>
@@ -25,6 +31,21 @@
     <p>电脑和手机连到同一局域网。第一次使用时，先在手机上安装并信任这台电脑的 SimPlay 证书。</p>
     <p>手机首次设置地址 <a id="setupAddress"></a></p>
   </header>
+  <section id="qrSection" hidden>
+    <h2>手机扫码快速进入</h2>
+    <div class="qr-grid">
+      <div class="qr-card" id="qrSetupCard" hidden>
+        <div class="qr-box" id="qrSetupBox"></div>
+        <strong>1. 首次配对与装证书</strong>
+        <small>扫码在手机打开本设置页</small>
+      </div>
+      <div class="qr-card" id="qrLanCard" hidden>
+        <div class="qr-box" id="qrLanBox"></div>
+        <strong>2. 进入加密副屏</strong>
+        <small>信任证书后扫码直连</small>
+      </div>
+    </div>
+  </section>
   <section>
     <h2>iPhone / iPad</h2>
     <p><a class="action" href="/api/certificate.mobileconfig">下载 iPhone 描述文件</a></p>

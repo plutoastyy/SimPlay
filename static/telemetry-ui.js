@@ -1,31 +1,33 @@
 (() => {
   const missing = '—';
+  const i18n = () => window.simplayI18n;
+  const tr = (key, vars) => i18n()?.t(key, vars) ?? key;
   const games = {
-    ets2: { name: '欧卡 2', restCycle: 660, currency: '€' },
-    ats: { name: '美卡', restCycle: 840, currency: '$' },
+    ets2: { key: 'game.ets2', restCycle: 660, currency: '€' },
+    ats: { key: 'game.ats', restCycle: 840, currency: '$' },
   };
-  const eventNames = {
-    tollgate: '收费站扣费',
-    fined: '违章罚款',
-    delivered: '交货结算',
-    cancelled: '取消订单违约金',
-    ferry: '渡轮扣费',
-    train: '铁路运输扣费',
+  const eventKeys = {
+    tollgate: 'event.tollgate',
+    fined: 'event.fined',
+    delivered: 'event.delivered',
+    cancelled: 'event.cancelled',
+    ferry: 'event.ferry',
+    train: 'event.train',
   };
   const signalStateMeta = {
-    red: { label: '前方红灯', tone: 'red', lamps: ['red'] },
-    orange_to_red: { label: '即将变红', tone: 'amber', lamps: ['amber'], urgent: true },
-    orange_to_green: { label: '即将变绿', tone: 'amber', lamps: ['red', 'amber'] },
-    green: { label: '绿灯通行', tone: 'green', lamps: ['green'] },
-    sleep: { label: '黄灯闪烁', tone: 'amber', lamps: ['amber'], blink: true },
-    closed: { label: '道闸已关', tone: 'red' },
-    closing: { label: '道闸关闭中', tone: 'amber', urgent: true },
-    opening: { label: '道闸开启中', tone: 'amber' },
-    open: { label: '道闸已开', tone: 'green' },
+    red: { key: 'signal.red', tone: 'red', lamps: ['red'] },
+    orange_to_red: { key: 'signal.orange_to_red', tone: 'amber', lamps: ['amber'], urgent: true },
+    orange_to_green: { key: 'signal.orange_to_green', tone: 'amber', lamps: ['red', 'amber'] },
+    green: { key: 'signal.green', tone: 'green', lamps: ['green'] },
+    sleep: { key: 'signal.sleep', tone: 'amber', lamps: ['amber'], blink: true },
+    closed: { key: 'signal.closed', tone: 'red' },
+    closing: { key: 'signal.closing', tone: 'amber', urgent: true },
+    opening: { key: 'signal.opening', tone: 'amber' },
+    open: { key: 'signal.open', tone: 'green' },
   };
-  const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
-  const dialNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0, useGrouping: false });
-  const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+  const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const dialNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0, useGrouping: false });
+  const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
   function duration(minutes) {
     if (!Number.isFinite(minutes)) return missing;
@@ -34,17 +36,19 @@
     return (hours ? hours + 'h' : '') + (total % 60) + 'm';
   }
 
-  function distanceText(km) {
-    if (!Number.isFinite(km) || km <= 0) return '';
-    return (km >= 100 ? integer.format(Math.round(km)) : decimal.format(km)) + ' km';
-  }
-
-  function routeSummary(seconds, km) {
+  function routeSummary(seconds, km, units) {
     const parts = [];
     if (Number.isFinite(seconds) && seconds > 0) parts.push(duration(seconds / 60));
-    const dist = distanceText(km);
+    const dist = i18n() ? i18n().distanceText(km, units) : (Number.isFinite(km) && km > 0 ? decimal.format(km) + ' km' : '');
     if (dist) parts.push(dist);
     return parts.join(' · ');
+  }
+
+  function formatGear(gear) {
+    if (!Number.isFinite(gear)) return '';
+    if (gear === 0) return 'N';
+    if (gear < 0) return 'R' + Math.abs(Math.trunc(gear));
+    return String(Math.trunc(gear));
   }
 
   function fatigue(minutes, cycle) {
@@ -112,7 +116,8 @@
     container.dataset.maneuver = kind;
   }
 
-  function formatMetersSplit(meters) {
+  function formatMetersSplit(meters, units) {
+    if (i18n()) return i18n().shortDistSplit(meters, units);
     if (!Number.isFinite(meters) || meters < 0) return ['—', ''];
     if (meters < 1000) return [String(Math.max(0, Math.round(meters))), '米'];
     const km = meters / 1000;
@@ -128,13 +133,24 @@
     const jobCard = query('#jobCard');
     const truckGame = query('#truckGame');
     const truckSpeed = query('#truckSpeed');
+    const truckSpeedUnit = query('#truckSpeedUnit');
+    const truckGear = query('#truckGear');
+    const indLeft = query('#indLeft');
+    const indRight = query('#indRight');
+    const indBeam = query('#indBeam');
+    const indRetarder = query('#indRetarder');
+    const indPark = query('#indPark');
+    const indAir = query('#indAir');
     const speedLimit = query('#speedLimit');
     const cruiseSign = query('#cruiseSign');
     const cruiseSpeed = query('#cruiseSpeed');
     const cargoType = query('#cargoType');
     const routeTime = query('#routeTime');
+    const routeClock = query('#routeClock');
     const mapHud = query('#mapHud');
     const mapHudSpeed = query('#mapHudSpeed');
+    const mapHudUnit = query('#mapHudUnit');
+    const mapHudGear = query('#mapHudGear');
     const mapHudLimit = query('#mapHudLimit');
     const mapHudNav = query('#mapHudNav');
     const signalCard = query('#signalCard');
@@ -172,15 +188,74 @@
     let bannerTimer = null;
     let signature = '';
     let signalEnabled = true;
+    let speedAlertEnabled = true;
     let lastSignalData = null;
     let miniNavDismissed = false;
     let lastMiniNavPayload = null;
+    let lastRawData = { status: 'disconnected' };
     try { signalEnabled = localStorage.getItem('simplay_signal_hud') !== 'off'; } catch (_) {}
+    try { speedAlertEnabled = localStorage.getItem('simplay_speed_alert') !== 'off'; } catch (_) {}
+
+    function isSpeeding(data) {
+      if (!speedAlertEnabled || !data) return false;
+      const speed = data.speed_kmh;
+      const limit = data.limit_kmh;
+      return Number.isFinite(speed) && Number.isFinite(limit) && limit > 0 && speed > limit + 5;
+    }
+
+    function renderIndicators(ind) {
+      const has = Boolean(ind && typeof ind === 'object');
+      const leftOn = has && Boolean(ind.blinker_left || ind.hazard);
+      const rightOn = has && Boolean(ind.blinker_right || ind.hazard);
+      if (indLeft) {
+        indLeft.classList.toggle('is-on', leftOn);
+        indLeft.title = tr('ind.blinker_left');
+      }
+      if (indRight) {
+        indRight.classList.toggle('is-on', rightOn);
+        indRight.title = tr('ind.blinker_right');
+      }
+      if (indBeam) {
+        const state = !has ? '' : ind.beam_high ? 'high' : (ind.beam_low || ind.parking_lights) ? 'low' : '';
+        if (state) indBeam.dataset.state = state;
+        else delete indBeam.dataset.state;
+        indBeam.title = state === 'high' ? tr('ind.beam_high') : tr('ind.beam_low');
+      }
+      if (indRetarder) {
+        const retLevel = has && Number(ind.retarder) > 0 ? Number(ind.retarder) : 0;
+        const motor = has && Boolean(ind.motor_brake);
+        const show = retLevel > 0 || motor;
+        indRetarder.hidden = !show;
+        if (show) {
+          indRetarder.dataset.tone = 'amber';
+          setText(indRetarder, retLevel > 0 ? (retLevel > 1 ? 'R' + retLevel : 'R') : 'EB');
+          indRetarder.title = retLevel > 0 ? tr('ind.retarder') : tr('ind.motor_brake');
+        }
+      }
+      if (indPark) {
+        const on = has && Boolean(ind.park_brake);
+        indPark.hidden = !on;
+        if (on) {
+          indPark.dataset.tone = 'red';
+          indPark.title = tr('ind.park_brake');
+        }
+      }
+      if (indAir) {
+        const on = has && Boolean(ind.air_warning);
+        indAir.hidden = !on;
+        if (on) {
+          indAir.dataset.tone = 'red';
+          indAir.title = tr('ind.air_warning');
+        }
+      }
+    }
 
     function renderMiniNav(data) {
       lastMiniNavPayload = data;
       if (!miniNavCard) return;
       const live = data && (data.status === 'connected' || data.status === 'paused');
+      const units = i18n()?.resolveUnits(data?.game) || 'metric';
+      const unitSpeed = i18n()?.speedUnit(units) || 'km/h';
       const turn = live ? data.nav_turn : null;
       const signal = live && signalEnabled ? data.signal_ahead : null;
       const signalMeta = signal ? signalStateMeta[signal.state] : null;
@@ -194,34 +269,39 @@
       if (miniNavRestore) miniNavRestore.hidden = !(hasContent && miniNavDismissed);
       if (!showCard) return;
 
+      const dispSpeed = i18n() ? i18n().speedValue(data.speed_kmh, units) : data.speed_kmh;
+      const dispLimit = i18n() ? i18n().speedValue(data.limit_kmh, units) : data.limit_kmh;
+
       // Left section: turn maneuver + distance (or live speed during free-roam signal alert)
       if (turn) {
         renderManeuverIcon(miniNavArrow, turn.maneuver || 'straight');
-        const [num, unit] = formatMetersSplit(turn.dist_m);
+        const [num, unit] = formatMetersSplit(turn.dist_m, units);
         setText(miniNavDist, num);
         setText(miniNavUnit, unit);
         const navSeconds = Number.isFinite(data.job?.remaining_seconds) ? data.job.remaining_seconds : data.nav_seconds;
         const navKm = Number.isFinite(data.job?.remaining_km) ? data.job.remaining_km : data.nav_km;
-        const summary = routeSummary(navSeconds, navKm);
+        const summary = routeSummary(navSeconds, navKm, units);
         const subText = turn.maneuver === 'arrive'
-          ? (turn.dest_label || '即将到达')
+          ? (turn.dest_label || tr('mini.arriving'))
           : (summary || turn.dest_label || '');
         setText(miniNavSub, subText);
       } else {
         renderManeuverIcon(miniNavArrow, 'straight');
-        setText(miniNavDist, Number.isFinite(data.speed_kmh) ? dialNumber.format(data.speed_kmh) : missing);
-        setText(miniNavUnit, 'km/h');
-        setText(miniNavSub, signalMeta?.label || '');
+        setText(miniNavDist, Number.isFinite(dispSpeed) ? dialNumber.format(dispSpeed) : missing);
+        setText(miniNavUnit, unitSpeed);
+        setText(miniNavSub, signalMeta ? tr(signalMeta.key) : '');
       }
 
       // Right circular badge: live traffic light / gate countdown OR speed limit / speed
       let pct = 16;
+      const speeding = isSpeeding(data);
       if (signalMeta) {
         const isGate = signal.kind === 'gate';
         const rem = Number.isFinite(signal.remaining_s) && signal.remaining_s > 0 ? Math.ceil(signal.remaining_s) : null;
         miniNavRing.dataset.mode = 'signal';
         miniNavRing.dataset.tone = signalMeta.tone;
         miniNavRing.dataset.blink = String(Boolean(signalMeta.blink));
+        miniNavRing.classList.remove('is-speeding');
         if (miniNavLamps) miniNavLamps.hidden = isGate;
         if (!isGate) {
           for (const lamp of miniNavLampNodes) {
@@ -233,12 +313,15 @@
           setText(miniNavRingVal, rem + 's');
         } else if (isGate) {
           miniNavRingVal.hidden = false;
-          setText(miniNavRingVal, '道闸');
+          setText(miniNavRingVal, tr('signal.gate_short'));
         } else {
           miniNavRingVal.hidden = true;
         }
         const sigDist = Number.isFinite(signal.dist_m) ? Math.max(0, Math.round(signal.dist_m)) : null;
-        setText(miniNavRingSub, sigDist !== null ? sigDist + '米' : signalMeta.label);
+        const distLabel = sigDist !== null
+          ? (i18n() ? i18n().shortDistCompact(sigDist, units) : sigDist + 'm')
+          : tr(signalMeta.key);
+        setText(miniNavRingSub, distLabel);
         if (sigDist !== null) {
           pct = Math.max(6, Math.min(98, (1 - Math.min(sigDist, 135) / 135) * 100));
         }
@@ -247,15 +330,17 @@
         delete miniNavRing.dataset.blink;
         if (miniNavLamps) miniNavLamps.hidden = true;
         miniNavRingVal.hidden = false;
-        const hasLimit = Number.isFinite(data.limit_kmh) && data.limit_kmh > 0;
+        const hasLimit = Number.isFinite(dispLimit) && dispLimit > 0;
         if (hasLimit) {
           miniNavRing.dataset.mode = 'limit';
-          setText(miniNavRingVal, dialNumber.format(data.limit_kmh));
-          setText(miniNavRingSub, Number.isFinite(data.speed_kmh) ? dialNumber.format(data.speed_kmh) + ' km/h' : '限速');
+          miniNavRing.classList.toggle('is-speeding', speeding);
+          setText(miniNavRingVal, dialNumber.format(dispLimit));
+          setText(miniNavRingSub, Number.isFinite(dispSpeed) ? dialNumber.format(dispSpeed) + ' ' + unitSpeed : tr('mini.limit'));
         } else {
           miniNavRing.dataset.mode = 'speed';
-          setText(miniNavRingVal, Number.isFinite(data.speed_kmh) ? dialNumber.format(data.speed_kmh) : missing);
-          setText(miniNavRingSub, 'km/h');
+          miniNavRing.classList.remove('is-speeding');
+          setText(miniNavRingVal, Number.isFinite(dispSpeed) ? dialNumber.format(dispSpeed) : missing);
+          setText(miniNavRingSub, unitSpeed);
         }
         if (turn && turn.maneuver !== 'straight' && Number.isFinite(turn.dist_m)) {
           pct = Math.max(8, Math.min(98, (1 - Math.min(turn.dist_m, 500) / 500) * 100));
@@ -290,13 +375,13 @@
       renderMiniNav(lastMiniNavPayload);
     });
 
-    function renderSignal(signal, source, live) {
+    function renderSignal(signal, source, live, game) {
       if (signalHudToggle) signalHudToggle.setAttribute('aria-checked', String(signalEnabled));
       if (signalHudStatus) {
         const active = live && source === 'ets2la';
-        setText(signalHudStatus, !signalEnabled ? '已关闭红绿灯与道闸倒计时提示'
-          : active ? '已接入 ETS2LA 开源信号源 · 实时感知中'
-          : '等待扩展插件（可在上方「运行环境与开源插件安装」一键安装 ets2la_plugin.dll，支持 1.59–1.62）');
+        setText(signalHudStatus, !signalEnabled ? tr('signal.status_off')
+          : active ? tr('signal.status_active')
+          : tr('signal.status_waiting'));
         if (signalPluginLink) signalPluginLink.hidden = active;
       }
       if (!signalCard) return;
@@ -306,6 +391,7 @@
       signalCard.setAttribute('aria-hidden', String(!visible));
       if (!visible) return;
 
+      const units = i18n()?.resolveUnits(game) || 'metric';
       const isGate = signal.kind === 'gate';
       signalCard.dataset.tone = meta.tone;
       signalCard.dataset.blink = String(Boolean(meta.blink));
@@ -324,8 +410,12 @@
       }
       setText(signalSeconds, rem !== null ? dialNumber.format(rem) : '—');
       if (signalUnit) signalUnit.hidden = rem === null;
-      setText(signalLabel, meta.label);
-      const distText = Number.isFinite(signal.dist_m) ? (signal.dist_m <= 15 ? '路口前方' : '前方 ' + integer.format(signal.dist_m) + ' m') : '';
+      setText(signalLabel, tr(meta.key));
+      const distText = Number.isFinite(signal.dist_m)
+        ? (signal.dist_m <= 15
+          ? tr('signal.at_intersection')
+          : tr('signal.ahead_prefix') + (i18n() ? i18n().shortDistCompact(signal.dist_m, units) : integer.format(signal.dist_m) + ' m'))
+        : '';
       setText(signalDistance, distText);
     }
 
@@ -333,10 +423,10 @@
       signalEnabled = !signalEnabled;
       try { localStorage.setItem('simplay_signal_hud', signalEnabled ? 'on' : 'off'); } catch (_) {}
       window.dispatchEvent(new CustomEvent('simplay:signal-toggle', { detail: signalEnabled }));
-      renderSignal(lastSignalData?.signal_ahead, lastSignalData?.signal_source, Boolean(lastSignalData?.live));
+      renderSignal(lastSignalData?.signal_ahead, lastSignalData?.signal_source, Boolean(lastSignalData?.live), lastRawData?.game);
       renderMiniNav(lastMiniNavPayload);
     });
-    renderSignal(null, null, false);
+    renderSignal(null, null, false, null);
 
     function setText(node, value) {
       if (node.textContent !== value) node.textContent = value;
@@ -364,7 +454,7 @@
       banner.classList.toggle('is-visible', Boolean(event));
       banner.setAttribute('aria-hidden', String(!event));
       if (!event) return;
-      setText(eventTitle, eventNames[event.kind]);
+      setText(eventTitle, tr(eventKeys[event.kind]));
       setText(eventAmount, money(event.amount, event.currency));
       banner.dataset.direction = event.amount.startsWith('-') ? 'debit' : event.amount === '0' ? 'none' : 'credit';
       bannerTimer = setTimeout(showNextEvent, 4300);
@@ -372,7 +462,7 @@
 
     function receiveEvents(events, currency) {
       for (const event of events) {
-        if (!eventNames[event.kind] || seenEvents.has(event.id)) continue;
+        if (!eventKeys[event.kind] || seenEvents.has(event.id)) continue;
         seenEvents.add(event.id);
         if (seenEvents.size > 16) seenEvents.delete(seenEvents.values().next().value);
         pendingEvents.push({ ...event, currency });
@@ -380,27 +470,32 @@
       if (bannerTimer === null) showNextEvent();
     }
 
-    return (data = { status: 'disconnected' }) => {
+    function render(data = { status: 'disconnected' }, force = false) {
+      lastRawData = data;
       const { position: _ignoredPosition, semaphores: _ignoredSemaphores, ...displayData } = data;
-      const nextSignature = JSON.stringify(displayData);
-      if (nextSignature === signature) return;
+      const prefSig = `${i18n()?.getLang() || 'zh'}|${i18n()?.getUnits() || 'auto'}|${speedAlertEnabled ? 1 : 0}`;
+      const nextSignature = prefSig + '|' + JSON.stringify(displayData);
+      if (!force && nextSignature === signature) return;
       signature = nextSignature;
       const game = games[data.game];
-      const gameName = game?.name || '欧卡 2 / 美卡';
+      const gameName = game ? tr(game.key) : tr('game.both');
+      const units = i18n()?.resolveUnits(data.game) || 'metric';
+      const unitSpeed = i18n()?.speedUnit(units) || 'km/h';
       const live = data.status === 'connected' || data.status === 'paused';
       lastSignalData = { signal_ahead: data.signal_ahead || null, signal_source: data.signal_source || null, live };
-      renderSignal(lastSignalData.signal_ahead, lastSignalData.signal_source, live);
+      renderSignal(lastSignalData.signal_ahead, lastSignalData.signal_source, live, data.game);
       renderMiniNav(data);
       frame.dataset.telemetry = live ? 'live' : 'idle';
       empty.hidden = live;
       vehicleCard.hidden = jobCard.hidden = !live;
       if (!live) {
         if (mapHud) mapHud.hidden = true;
+        vehicleCard.classList.remove('is-speeding');
         setText(emptyTitle, ({
-          waiting: '等待驾驶数据',
-          unsupported: '遥测插件版本不兼容',
-          offline: 'SimPlay 已断开',
-        })[data.status] || '游戏未连接');
+          waiting: tr('card.empty_waiting'),
+          unsupported: tr('card.empty_unsupported'),
+          offline: tr('card.empty_offline'),
+        })[data.status] || tr('card.empty_disconnected'));
         setText(emptyGame, gameName);
         clearTimeout(bannerTimer);
         bannerTimer = null;
@@ -410,32 +505,72 @@
         return;
       }
 
-      setText(truckGame, gameName + (data.simulated ? ' · 模拟测试' : '') + (data.status === 'paused' ? ' · 已暂停' : ''));
-      setDial(truckSpeed, data.speed_kmh);
-      setDial(speedLimit, data.limit_kmh);
-      speedLimit.classList.toggle('no-limit', !Number.isFinite(data.limit_kmh));
-      cruiseSign.hidden = !(data.cruise_active && Number.isFinite(data.cruise_kmh));
-      setDial(cruiseSpeed, data.cruise_kmh);
+      const speedDisp = i18n() ? i18n().speedValue(data.speed_kmh, units) : data.speed_kmh;
+      const limitDisp = i18n() ? i18n().speedValue(data.limit_kmh, units) : data.limit_kmh;
+      const cruiseDisp = i18n() ? i18n().speedValue(data.cruise_kmh, units) : data.cruise_kmh;
+      const speeding = isSpeeding(data);
+
+      setText(truckGame, gameName
+        + (data.simulated ? ' · ' + tr('card.simulated') : '')
+        + (data.status === 'paused' ? ' · ' + tr('card.paused') : ''));
+      setDial(truckSpeed, speedDisp);
+      if (truckSpeedUnit) setText(truckSpeedUnit, unitSpeed);
+      const gearText = formatGear(data.gear);
+      if (truckGear) {
+        truckGear.hidden = !gearText;
+        if (gearText) {
+          setText(truckGear, gearText);
+          truckGear.dataset.gear = gearText.startsWith('R') ? 'R' : gearText === 'N' ? 'N' : 'D';
+        }
+      }
+      renderIndicators(data.indicators);
+      vehicleCard.classList.toggle('is-speeding', speeding);
+
+      setDial(speedLimit, limitDisp);
+      speedLimit.classList.toggle('no-limit', !Number.isFinite(limitDisp));
+      cruiseSign.hidden = !(data.cruise_active && Number.isFinite(cruiseDisp));
+      setDial(cruiseSpeed, cruiseDisp);
+
+      const job = data.job;
+      const navSeconds = Number.isFinite(job?.remaining_seconds) ? job.remaining_seconds : data.nav_seconds;
+      const navKm = Number.isFinite(job?.remaining_km) ? job.remaining_km : data.nav_km;
 
       const fuel = data.fuel_capacity_l > 0 && Number.isFinite(data.fuel_l)
         ? data.fuel_l / data.fuel_capacity_l * 100 : null;
-      setMeter('fuel', fuel, fuel <= 10, Number.isFinite(fuel)
-        ? integer.format(data.fuel_l) + '/' + integer.format(data.fuel_capacity_l) + ' L' : missing);
+      const fuelShortForTrip = Number.isFinite(data.fuel_range_km) && Number.isFinite(navKm)
+        && navKm > 0 && data.fuel_range_km < navKm;
+      const fuelAlert = (fuel !== null && fuel <= 10) || Boolean(data.indicators?.fuel_warning) || fuelShortForTrip;
+      setMeter('fuel', fuel, fuelAlert, Number.isFinite(fuel)
+        ? (i18n() ? i18n().fuelText(data.fuel_l, data.fuel_capacity_l, units)
+          : integer.format(data.fuel_l) + '/' + integer.format(data.fuel_capacity_l) + ' L')
+        : missing);
+      meters.fuel.row.title = fuelShortForTrip ? tr('card.fuel_low_route') : '';
       setMeter('truck', data.wear_pct, data.wear_pct >= 60);
 
-      const job = data.job;
-      setText(cargoType, job ? job.cargo || missing : '当前无运单');
+      setText(cargoType, job ? job.cargo || missing : tr('card.no_job'));
       cargoType.title = job?.cargo || '';
-      const navSeconds = Number.isFinite(job?.remaining_seconds) ? job.remaining_seconds : data.nav_seconds;
-      const navKm = Number.isFinite(job?.remaining_km) ? job.remaining_km : data.nav_km;
-      const summary = routeSummary(navSeconds, navKm);
+      const summary = routeSummary(navSeconds, navKm, units);
       setText(routeTime, summary || missing);
+      const etaClock = i18n()?.formatGameEta(data.game_time_minutes, navSeconds) || '';
+      if (routeClock) {
+        routeClock.hidden = !etaClock;
+        if (etaClock) setText(routeClock, etaClock);
+      }
       if (mapHud) {
         mapHud.hidden = false;
-        setText(mapHudSpeed, Number.isFinite(data.speed_kmh) ? dialNumber.format(data.speed_kmh) : missing);
-        const hasLimit = Number.isFinite(data.limit_kmh) && data.limit_kmh > 0;
+        mapHud.classList.toggle('is-speeding', speeding);
+        setText(mapHudSpeed, Number.isFinite(speedDisp) ? dialNumber.format(speedDisp) : missing);
+        if (mapHudUnit) setText(mapHudUnit, unitSpeed);
+        if (mapHudGear) {
+          mapHudGear.hidden = !gearText;
+          if (gearText) {
+            setText(mapHudGear, gearText);
+            mapHudGear.dataset.gear = gearText.startsWith('R') ? 'R' : gearText === 'N' ? 'N' : 'D';
+          }
+        }
+        const hasLimit = Number.isFinite(limitDisp) && limitDisp > 0;
         mapHudLimit.hidden = !hasLimit;
-        if (hasLimit) setText(mapHudLimit, dialNumber.format(data.limit_kmh));
+        if (hasLimit) setText(mapHudLimit, dialNumber.format(limitDisp));
         mapHudNav.hidden = !summary;
         if (summary) setText(mapHudNav, summary);
       }
@@ -449,8 +584,18 @@
       meters.rest.row.classList.toggle('telemetry-rest-off', !restAvailable);
       const fatigueLevel = restAvailable ? fatigue(restMinutes, game?.restCycle) : null;
       setMeter('rest', fatigueLevel, fatigueLevel >= 80, restAvailable
-        ? (restMinutes < 0 ? '已超时 ' : '距休息 ') + duration(restMinutes) : missing);
+        ? (restMinutes < 0 ? tr('card.rest_overdue') : tr('card.rest_prefix')) + duration(restMinutes) : missing);
       receiveEvents(data.events || [], game?.currency || '');
-    };
+    }
+
+    const rerender = () => render(lastRawData, true);
+    window.addEventListener('simplay:lang-change', rerender);
+    window.addEventListener('simplay:units-change', rerender);
+    window.addEventListener('simplay:speed-alert-change', (event) => {
+      speedAlertEnabled = Boolean(event.detail);
+      rerender();
+    });
+
+    return render;
   };
 })();

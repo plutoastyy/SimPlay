@@ -18,10 +18,17 @@ from smtc_service import SMTCController
 from scs_map_nodes import MapNodeStore
 from scs_telemetry import SCSTelemetry
 from sim_driver import SimDriver
-from local_service import HTTPS_PORT, LocalService, is_lan_address, local_app_data
+from local_service import (
+    HTTPS_PORT,
+    LocalService,
+    allow_firewall_ports,
+    firewall_status,
+    is_lan_address,
+    local_app_data,
+)
 from setup_manager import SetupManager
 
-VERSION = "0.3.6.1"
+VERSION = "0.3.7.1"
 PORT = 8765
 STATIC = Path(__file__).resolve().parent / "static"
 MAPS = local_app_data() / "SimPlay" / "maps"
@@ -38,8 +45,10 @@ scs = SCSTelemetry(node_store=node_store)
 sim = SimDriver()
 setup = SetupManager(MAP_DIRECTORIES, MAPS)
 clients = set()
+client_meta = {}  # queue -> {"desktop": bool, "host": str}
 latest = {"type": "state", "media": {"status": "starting"}, "media_revision": 0,
           "route": None, "route_revision": 0, "telemetry": {"status": "disconnected"}}
+_encoded_base_cache = {"ref": None, "text": ""}
 _route_source_key = ("scs", 0)
 media_lock = asyncio.Lock()
 refresh_tasks = set()
@@ -80,6 +89,34 @@ def same_origin(connection):
     return connection.headers.get("origin") == f"{scheme}://{connection.url.netloc}"
 
 
+def _encode_state_wire(payload, include_media, include_route):
+    """Serialize compact JSON once per broadcast when sending standard telemetry-only frames."""
+    if not include_media and not include_route:
+        if _encoded_base_cache["ref"] is payload:
+            return _encoded_base_cache["text"]
+        wire = {
+            "type": "state",
+            "media_revision": payload.get("media_revision", 0),
+            "route_revision": payload.get("route_revision", 0),
+            "telemetry": payload["telemetry"],
+        }
+        text = json.dumps(wire, separators=(",", ":"), ensure_ascii=False)
+        _encoded_base_cache["ref"] = payload
+        _encoded_base_cache["text"] = text
+        return text
+    wire = {
+        "type": "state",
+        "media_revision": payload.get("media_revision", 0),
+        "route_revision": payload.get("route_revision", 0),
+        "telemetry": payload["telemetry"],
+    }
+    if include_media:
+        wire["media"] = payload["media"]
+    if include_route:
+        wire["route"] = payload.get("route")
+    return json.dumps(wire, separators=(",", ":"), ensure_ascii=False)
+
+
 def publish(payload):
     for queue in clients:
         if queue.full():
@@ -114,7 +151,9 @@ async def poll_media():
         if clients:
             async with media_lock:
                 await refresh_media()
-        await asyncio.sleep(0.65)
+            await asyncio.sleep(1.0)
+        else:
+            await asyncio.sleep(1.2)
 
 
 def _read_active_telemetry():
@@ -143,9 +182,18 @@ async def poll_telemetry():
         if clients:
             telemetry, route_key, route_data = await asyncio.to_thread(_read_active_telemetry)
             _publish_telemetry_sample(telemetry, route_key, route_data)
-            await asyncio.sleep(0.05 if telemetry.get("status") == "connected" else 0.25)
+            status = telemetry.get("status")
+            if status == "connected":
+                speed = telemetry.get("speed_kmh") or 0
+                # Adaptive cadence: 20Hz while driving, 8Hz while parked/stopped to save CPU.
+                await asyncio.sleep(0.05 if speed > 0.5 else 0.125)
+            elif status == "paused":
+                await asyncio.sleep(0.2)
+            else:
+                await asyncio.sleep(0.45)
         else:
-            await asyncio.sleep(0.5)
+            # Zero WebSocket clients connected (e.g. desktop in Relay Mode waiting for phone): idle near 0% CPU.
+            await asyncio.sleep(0.8)
 
 
 @asynccontextmanager
@@ -222,6 +270,50 @@ async def info(request: Request):
             if any((directory / f"{name}.pmtiles").is_file() for directory in MAP_DIRECTORIES)
         ],
     }
+
+
+@app.get("/api/relay/status")
+async def relay_status(request: Request):
+    if not is_desktop(request):
+        return {"desktop": False}
+    external = [meta for meta in client_meta.values() if not meta.get("desktop")]
+    external_ips = sorted({meta.get("host", "") for meta in external if meta.get("host")})
+    if not clients:
+        # Lightweight on-demand peek so Relay Console shows accurate game status even at 0 clients.
+        telemetry, _rk, _rd = await asyncio.to_thread(_read_active_telemetry)
+    else:
+        telemetry = latest.get("telemetry") or {}
+    return {
+        "desktop": True,
+        "external_clients": len(external),
+        "external_ips": external_ips,
+        "total_clients": len(clients),
+        "game_status": telemetry.get("status", "disconnected"),
+        "game": telemetry.get("game"),
+        "simulated": bool(telemetry.get("simulated", False)),
+    }
+
+
+@app.get("/api/network/firewall")
+async def network_firewall(request: Request):
+    if not is_desktop(request):
+        return {"desktop": False, "supported": False, "allowed": False}
+    http_port = getattr(app.state, "http_port", None)
+    https_port = getattr(app.state, "https_port", None)
+    status = await asyncio.to_thread(firewall_status, http_port, https_port)
+    return {"desktop": True, **status}
+
+
+@app.post("/api/network/firewall/allow")
+async def network_firewall_allow(request: Request):
+    if not (is_desktop(request) and same_origin(request)):
+        raise HTTPException(status_code=403)
+    http_port = getattr(app.state, "http_port", None)
+    https_port = getattr(app.state, "https_port", None)
+    if not http_port or not https_port:
+        raise HTTPException(status_code=409, detail="Ports unavailable")
+    result = await asyncio.to_thread(allow_firewall_ports, http_port, https_port)
+    return {"desktop": True, **result}
 
 
 @app.get("/api/setup/status")
@@ -362,22 +454,18 @@ async def send_states(ws, queue, send_lock):
         if payload.get("type") == "state":
             media_rev = payload.get("media_revision", sent_media_revision)
             route_rev = payload.get("route_revision", sent_route_revision)
-            wire = {
-                "type": "state",
-                "media_revision": media_rev,
-                "route_revision": route_rev,
-                "telemetry": payload["telemetry"],
-            }
-            if media_rev != sent_media_revision:
-                wire["media"] = payload["media"]
+            need_media = media_rev != sent_media_revision
+            need_route = route_rev != sent_route_revision
+            text = _encode_state_wire(payload, need_media, need_route)
+            if need_media:
                 sent_media_revision = media_rev
-            if route_rev != sent_route_revision:
-                wire["route"] = payload.get("route")
+            if need_route:
                 sent_route_revision = route_rev
+            async with send_lock:
+                await ws.send_text(text)
         else:
-            wire = payload
-        async with send_lock:
-            await ws.send_json(wire)
+            async with send_lock:
+                await ws.send_json(payload)
 
 
 @app.websocket("/ws")
@@ -389,6 +477,10 @@ async def websocket(ws: WebSocket):
     queue = asyncio.Queue(maxsize=1)
     send_lock = asyncio.Lock()
     clients.add(queue)
+    client_meta[queue] = {
+        "desktop": is_desktop(ws),
+        "host": ws.client.host if ws.client else "",
+    }
     queue.put_nowait(latest)
     writer = asyncio.create_task(send_states(ws, queue, send_lock))
     try:
@@ -418,6 +510,7 @@ async def websocket(ws: WebSocket):
         pass
     finally:
         clients.discard(queue)
+        client_meta.pop(queue, None)
         writer.cancel()
         with suppress(asyncio.CancelledError, WebSocketDisconnect, OSError, RuntimeError):
             await writer

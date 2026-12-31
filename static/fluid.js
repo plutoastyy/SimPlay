@@ -176,6 +176,11 @@
 
     return {
       show(nextVisible) { visible = nextVisible; sync(); },
+      destroy() {
+        visible = false;
+        reset();
+        canvas.hidden = true;
+      },
       setTransitioning(active) {
         resizingPaused = Boolean(active);
         if (!resizingPaused && visible && !document.hidden && currentImage) {
